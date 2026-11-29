@@ -10,7 +10,7 @@ A production-ready, minimal .NET API template with Docker containerization, heal
 - 📊 **Monitoring** - Structured logging with Application Insights
 - 🔐 **Secret Management** - User secrets integration
 - 📚 **API Documentation** - Swagger/OpenAPI built-in
-- 🌐 **CORS & Compression** - Production configurations
+- 🌐 **Website List & Compression** - Only the websites you list may call the API from a browser (none by default)
 - ✅ **Validation** - FluentValidation integration
 
 *Made with ❤️ by [Pellerex.com](https://pellerex.com)*
@@ -66,6 +66,13 @@ A production-ready, minimal .NET API template with Docker containerization, heal
 
 💡 **Note:** Change `Server=.` to `Server=host.docker.internal` when running in Docker to connect to your local database from the container.
 
+## 🛡️ Safe Defaults
+
+- The image runs as its own limited user, `app` (uid 1654), and the chart runs it on a read-only disk. The app can write only to `/tmp` and `/var/log/app`.
+- `AllowedOrigins` in `api/appsettings.json` is a comma-separated list of websites, empty by default, so the API sends no origin header. List a website there, or in an environment's own file, only when a browser page on it calls the API directly.
+- Every reply carries `Cache-Control: no-store`, so no browser or proxy keeps a copy.
+- Deployed, the API reads its secrets from `/mnt/secrets-store`, one file per secret, and writes its log files to `/var/log/app`.
+
 ## 🎯 Available Endpoints
 
 - **Local Development:** http://localhost:8890
@@ -111,7 +118,7 @@ A production-ready, minimal .NET API template with Docker containerization, heal
 - User secrets for development
 - **User Secrets** - Development-time secret management
 - **Environment Variables** - Runtime configuration
-- **appsettings.json** - Environment-specific settings
+- **appsettings.json** - Settings every environment shares; appsettings.Production.json, appsettings.Staging.json and appsettings.QualityAssurance.json hold each environment's own
 
 ### 🔍 **Observability**
 - **Serilog** - Structured logging

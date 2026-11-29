@@ -25,6 +25,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
         private const string SecretValue = "Server=db;Database=orders;";
         private const string SecretsFolderPrefix = "secrets-";
         private const string SampleRoute = "v1/hello";
+        private const string ContainerModeOn = "true";
 
         private DirectoryInfo secretsFolder;
 
@@ -62,6 +63,31 @@ namespace RepoUniquePascalIdentifier.UnitTests
                 .That(JsonNode.Parse(body)?["dbConnectionStringConfigured"]?.GetValue<bool>())
                 .IsTrue();
             await Assert.That(body).DoesNotContain(SecretValue);
+        }
+
+        // An app made without a vault runs in container mode with no secrets folder mounted
+        // (infrastructure/Helm, secretProviderClass.enabled false). The folder the app reads is
+        // the one the chart mounts the vault at (ChartValuesTests).
+        [Test]
+        public async Task App_StartsWithNoSecrets_WhenContainerModeIsOnAndNoVaultIsMounted()
+        {
+            using var factory = new WebApplicationFactory<Program>();
+
+            using var app = factory.WithWebHostBuilder(builder =>
+                builder.UseSetting(nameof(AppSettings.ContainerMode), ContainerModeOn)
+            );
+
+            using var client = app.CreateClient();
+
+            using var reply = await client.GetAsync(SampleRoute);
+
+            var body = await reply.Content.ReadAsStringAsync();
+
+            await Assert.That(Directory.Exists(Program.SecretsFolder)).IsFalse();
+            await Assert.That(reply.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert
+                .That(JsonNode.Parse(body)?["dbConnectionStringConfigured"]?.GetValue<bool>())
+                .IsFalse();
         }
     }
 }

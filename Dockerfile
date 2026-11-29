@@ -66,4 +66,8 @@ WORKDIR /app
 
 COPY --from=publish /app/publish .
 
+# The app runs as the base image's own limited user, app (uid 1654), never as root. The chart
+# runs the pod as the same user (infrastructure/Helm, podSecurityContext).
+USER $APP_UID
+
 ENTRYPOINT ["dotnet", "RepoUniquePascalIdentifier.dll"]
