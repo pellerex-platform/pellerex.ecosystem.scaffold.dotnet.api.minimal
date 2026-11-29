@@ -27,6 +27,11 @@ namespace RepoUniquePascalIdentifier
 {
     public class Startup
     {
+        private const string CorsPolicyName = "CORSPolicy";
+
+        // The websites whose pages may call this app from a browser, read once at start-up.
+        private string[] allowedOrigins = [];
+
         public IConfiguration Configuration { get; }
         public IWebHostEnvironment CurrentEnvironment { get; set; }
 
@@ -41,19 +46,27 @@ namespace RepoUniquePascalIdentifier
 
             SetupMonitoring(services, appSettings);
 
-            services.AddCors(options =>
+            // AllowedOrigins is a comma-separated list, empty by default. With no website listed the
+            // app registers no CORS handling and sends no origin header, so a browser page on
+            // another website cannot read its replies. Listed websites may use any method and any
+            // header, never credentials: Pellerex tokens travel in the Authorization header.
+            this.allowedOrigins = appSettings.AllowedOrigins.IsFull()
+                ? appSettings.AllowedOrigins.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                : [];
+
+            if (this.allowedOrigins.IsFull())
             {
-                options.AddPolicy("CORSPolicy",
-                builder =>
+                services.AddCors(options =>
                 {
-                    builder.WithOrigins(
-                            appSettings.
-                            AllowedOrigins.
-                            Split(","))
-                        .AllowAnyHeader()
-                        .AllowAnyMethod();
+                    options.AddPolicy(CorsPolicyName,
+                    builder =>
+                    {
+                        builder.WithOrigins(this.allowedOrigins)
+                            .AllowAnyHeader()
+                            .AllowAnyMethod();
+                    });
                 });
-            });
+            }
 
             SetupDI(appSettings, services);
 
@@ -65,8 +78,6 @@ namespace RepoUniquePascalIdentifier
 
             services.AddHealthChecks()
                 .AddCheck<ApiHealthCheck>("Check API Health");
-
-            services.AddResponseCaching();
 
             ConfigureVersioning(services);
 
@@ -216,23 +227,27 @@ namespace RepoUniquePascalIdentifier
             //Below order matters
             app.UseRouting();
 
-            app.UseCors("CORSPolicy");
-
-            app.UseResponseCaching();
-
+            // Every reply, health and error replies included, tells browsers and proxies to keep
+            // no copy: a reply can carry the data of a signed-in tenant, organisation or person.
+            // It comes before the website list, whose CORS handling answers a browser's preflight
+            // check itself, so that answer says no-store too.
             app.Use(async (context, next) =>
             {
                 context.Response.GetTypedHeaders().CacheControl =
                     new Microsoft.Net.Http.Headers.CacheControlHeaderValue()
                     {
-                        Public = true,
-                        MaxAge = TimeSpan.FromMinutes(10)
+                        NoStore = true
                     };
                 context.Response.Headers[Microsoft.Net.Http.Headers.HeaderNames.Vary] =
                     new string[] { "Accept-Encoding" };
 
                 await next();
             });
+
+            if (this.allowedOrigins.IsFull())
+            {
+                app.UseCors(CorsPolicyName);
+            }
 
             app.UseSerilogRequestLogging();
             app.UseMiddleware<LogContextEnrichment>();

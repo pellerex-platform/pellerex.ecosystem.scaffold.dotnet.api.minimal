@@ -11,6 +11,13 @@ namespace RepoUniquePascalIdentifier
 {
     public class Program
     {
+        /// <summary>
+        /// The folder the vault's secrets are mounted in when the app runs in a container, one file
+        /// per secret, named after the secret (infrastructure/Helm, volumeMounts). It is outside
+        /// /root, which the app's own limited user cannot read.
+        /// </summary>
+        public const string SecretsFolder = "/mnt/secrets-store";
+
         public static void Main(string[] args)
         {
             Log.Logger = LoggingConfigurations.GetLogger();
@@ -45,19 +52,16 @@ namespace RepoUniquePascalIdentifier
                 })
                 .ConfigureAppConfiguration((context, config) =>
                 {
-                    var builtConfig = config.SetBasePath(Directory.GetCurrentDirectory())
-                                    .AddJsonFile("appsettings.json", false)
-                                    .AddJsonFile($"appsettings.Production.json", true)
-                                    .AddEnvironmentVariables()
-                                    .Build();
-                    var settings = builtConfig.Get<AppSettings>();
+                    // The host has already read appsettings.json, then the environment's own file,
+                    // then the environment variables. Container mode is read from those without
+                    // adding any of them again, so each environment reads only its own file.
+                    var settings = config.Build().Get<AppSettings>();
 
                     if (settings.ContainerMode)
                     {
-                        var secretsPath = "/root/.microsoft/usersecrets";
-                        if (Directory.Exists(secretsPath))
+                        if (Directory.Exists(SecretsFolder))
                         {
-                            config.AddKeyPerFile(secretsPath);
+                            config.AddKeyPerFile(SecretsFolder);
                         }
                     }
                 });

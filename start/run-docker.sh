@@ -39,12 +39,13 @@ echo "📦 Container: $CONTAINER_NAME"
 echo "🌐 Port: $HOST_PORT:$CONTAINER_PORT"
 echo "🔐 Secrets volume: $SECRETS_DIR (read-only)"
 
-# Run container with volume-mounted user secrets
+# Run container with volume-mounted user secrets. The image runs as its own limited user, app,
+# so the secrets go into that user's home folder, where Development reads user secrets from.
 docker run -d \
     --name $CONTAINER_NAME \
     -p $HOST_PORT:$CONTAINER_PORT \
     -e ASPNETCORE_ENVIRONMENT=Development \
-    -v $SECRETS_DIR:/root/.microsoft/usersecrets/<marketplace-product-id>:ro \
+    -v $SECRETS_DIR:/home/app/.microsoft/usersecrets/<marketplace-product-id>:ro \
     $IMAGE_NAME
 
 if [ $? -eq 0 ]; then

@@ -230,13 +230,15 @@
       },
       "Pellerex.Scaffolds.CommonLibrary": {
         "type": "Direct",
-        "requested": "[1.8.9, )",
-        "resolved": "1.8.9",
-        "contentHash": "79CrArv2xKFrxatL+eppE5sunC0r63s9ACLZ0OtlSk3SyvvREdnNWYwVFCJZBMisOVWQCQSmeVsF64ysT7VCxw==",
+        "requested": "[1.8.13, )",
+        "resolved": "1.8.13",
+        "contentHash": "Okpm6FlGYSF/VINIPbd6p0i2IyDH8srvUn+mq9NoRZnEkSDRL/HKhCpx5uJuONSR4xK5iXyuIaNUOlc2lbH77Q==",
         "dependencies": {
           "Confluent.Kafka": "1.8.1",
           "GraphQL.Client": "3.2.2",
           "GraphQL.Client.Serializer.Newtonsoft": "3.2.2",
+          "Microsoft.ApplicationInsights": "2.22.0",
+          "Microsoft.Bcl.TimeProvider": "8.0.1",
           "Microsoft.Data.SqlClient": "2.1.1",
           "Microsoft.EntityFrameworkCore": "5.0.0",
           "Microsoft.EntityFrameworkCore.Relational": "5.0.0",
@@ -518,6 +520,11 @@
         "type": "Transitive",
         "resolved": "10.0.2",
         "contentHash": "LG9Yll3B5aNpxv0+D47g6LiOiKBIlodhcHdQwcYzo8VeexFLGqx5ymetmA2aBRyo9cCcWsQWrFsdbsr8LvmWDw=="
+      },
+      "Microsoft.Bcl.TimeProvider": {
+        "type": "Transitive",
+        "resolved": "8.0.1",
+        "contentHash": "C7kWHJnMRY7EvJev2S8+yJHZ1y7A4ZlLbA4NE+O23BDIAN5mHeqND1m+SKv1ChRS5YlCDW7yAMUe7lttRsJaAA=="
       },
       "Microsoft.Build.Framework": {
         "type": "Transitive",

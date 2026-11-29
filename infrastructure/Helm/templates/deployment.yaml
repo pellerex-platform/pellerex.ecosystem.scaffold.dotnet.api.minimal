@@ -39,13 +39,20 @@ spec:
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
-          {{- if .Values.secretProviderClass.enabled }}
           volumeMounts:
-            {{ range $k, $v := .Values.volumeMounts }}
+            # The only folders the app can write to under its read-only disk: /tmp for the
+            # runtime's own temporary files, and /var/log/app for the log files the environment
+            # settings files point to (api/appsettings.Production.json and the others).
+            - name: app-tmp
+              mountPath: /tmp
+            - name: app-logs
+              mountPath: /var/log/app
+            {{- if .Values.secretProviderClass.enabled }}
+            {{- range $k, $v := .Values.volumeMounts }}
             - name: {{ $v.name | quote }}
               mountPath: {{ $v.mountPath | quote }}
             {{- end }}
-          {{- end }}
+            {{- end }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:          
             {{ range $k, $v := .Values.env }}
@@ -65,8 +72,14 @@ spec:
               protocol: TCP
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-      {{- if .Values.secretProviderClass.enabled }}
       volumes:
+        # Emptied when the pod goes: the log files add to the console and the log store, which
+        # keep every line.
+        - name: app-tmp
+          emptyDir: {}
+        - name: app-logs
+          emptyDir: {}
+        {{- if .Values.secretProviderClass.enabled }}
         {{ range $k, $v := .Values.volumes }}
         - name: {{ $v.name | quote }}
           {{ if $v.secretRef }}
@@ -81,7 +94,7 @@ spec:
               secretProviderClass: {{ $v.csiSecretProviderClass }}  
           {{- end }}  
         {{- end }}
-      {{- end }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

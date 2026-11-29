@@ -1,0 +1,152 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using CommonLibrary.Extensions;
+using TUnit.Assertions;
+using TUnit.Assertions.Extensions;
+using TUnit.Core;
+
+namespace RepoUniquePascalIdentifier.UnitTests
+{
+    /// <summary>
+    /// How the cluster runs the app, read as text from the chart's values file for each environment
+    /// (infrastructure/Helm) and from the Dockerfile: as the image's own limited user, never root,
+    /// on a read-only disk with no way to gain more rights, with the vault mounted where the app
+    /// reads its secrets, and with its sizes declared and no processor limit. Comment lines and
+    /// empty lines are left out of each block, so only the settings themselves are compared.
+    /// </summary>
+    public class ChartValuesTests
+    {
+        private const string Dockerfile = "Dockerfile";
+        private const string StageStart = "FROM ";
+        private const string CopyStep = "COPY ";
+        private const string EntryPointStep = "ENTRYPOINT ";
+        private const string ImageUserLine = "USER $APP_UID";
+
+        private const string PodSecurity = """
+            podSecurityContext:
+              runAsNonRoot: true
+              runAsUser: 1654
+              runAsGroup: 1654
+              fsGroup: 1654
+              seccompProfile:
+                type: RuntimeDefault
+            """;
+
+        private const string ContainerSecurity = """
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              runAsNonRoot: true
+              capabilities:
+                drop:
+                  - ALL
+            """;
+
+        [Test]
+        [Arguments("production")]
+        [Arguments("staging")]
+        [Arguments("qualityassurance")]
+        public async Task Pod_RunsAsTheLimitedAppUserOnAReadOnlyDisk_WhenDeployed(string environment)
+        {
+            var values = ReadValuesFile(environment);
+
+            await Assert.That(Block(values, "podSecurityContext")).IsEqualTo(PodSecurity.ReplaceLineEndings("\n"));
+            await Assert.That(Block(values, "securityContext")).IsEqualTo(ContainerSecurity.ReplaceLineEndings("\n"));
+        }
+
+        // Memory is given in M (millions of bytes), the unit the rate card counts in: 500M is one
+        // slot.
+        [Test]
+        [Arguments("production", "250m", "500M", "1000M")]
+        [Arguments("staging", "100m", "256M", "512M")]
+        [Arguments("qualityassurance", "100m", "256M", "512M")]
+        public async Task Pod_DeclaresItsSizesWithNoProcessorLimit_WhenDeployed(
+            string environment,
+            string processorRequest,
+            string memoryRequest,
+            string memoryLimit
+        )
+        {
+            var values = ReadValuesFile(environment);
+
+            await Assert
+                .That(Block(values, "resources"))
+                .IsEqualTo(
+                    $"""
+                    resources:
+                      requests:
+                        cpu: {processorRequest}
+                        memory: {memoryRequest}
+                      limits:
+                        memory: {memoryLimit}
+                    """.ReplaceLineEndings("\n")
+                );
+        }
+
+        [Test]
+        [Arguments("production")]
+        [Arguments("staging")]
+        [Arguments("qualityassurance")]
+        public async Task VaultSecrets_AreMountedWhereTheAppReadsThem_WhenDeployed(string environment)
+        {
+            var values = ReadValuesFile(environment);
+
+            await Assert.That(Program.SecretsFolder).IsEqualTo("/mnt/secrets-store");
+            await Assert.That(Block(values, "volumeMounts")).Contains($"mountPath: {Program.SecretsFolder}");
+        }
+
+        [Test]
+        public async Task Image_RunsAsTheBaseImageAppUser_WhenTheContainerStarts()
+        {
+            var dockerfile = File.ReadAllText(Path.Combine(RepositoryFolder(), Dockerfile));
+
+            var finalStage = dockerfile[dockerfile.LastIndexOf(StageStart, StringComparison.Ordinal)..];
+
+            var userLine = finalStage.IndexOf(ImageUserLine, StringComparison.Ordinal);
+
+            await Assert.That(userLine).IsGreaterThan(finalStage.IndexOf(CopyStep, StringComparison.Ordinal));
+            await Assert.That(userLine).IsLessThan(finalStage.IndexOf(EntryPointStep, StringComparison.Ordinal));
+        }
+
+        private static string[] ReadValuesFile(string environment)
+        {
+            return File.ReadAllLines(
+                Path.Combine(RepositoryFolder(), "infrastructure", "Helm", $"values.{environment}.yaml")
+            );
+        }
+
+        // A top-level setting with everything indented under it, up to the next top-level setting,
+        // one line per setting. The expected blocks are written in this file, whose lines may end
+        // either way, so they are compared with the same line ends.
+        private static string Block(string[] values, string setting)
+        {
+            var lines = values
+                .SkipWhile(line => line != $"{setting}:")
+                .TakeWhile((line, index) => index == 0 || line.Length == 0 || line[0] == ' ' || line[0] == '#')
+                .Where(line => line.Trim().Length > 0 && !line.TrimStart().StartsWith('#'));
+
+            return string.Join("\n", lines);
+        }
+
+        // The tests run from their build folder inside the repository, here and in the Dockerfile's
+        // unit-tests stage, which copies in the whole repository.
+        private static string RepositoryFolder()
+        {
+            var folder = new DirectoryInfo(AppContext.BaseDirectory);
+
+            while (folder.IsFull() && !Directory.Exists(Path.Combine(folder.FullName, "infrastructure", "Helm")))
+            {
+                folder = folder.Parent;
+            }
+
+            if (folder.IsEmpty())
+            {
+                throw new DirectoryNotFoundException("No folder above the tests holds infrastructure/Helm.");
+            }
+
+            return folder.FullName;
+        }
+    }
+}

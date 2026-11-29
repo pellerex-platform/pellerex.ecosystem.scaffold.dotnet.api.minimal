@@ -24,10 +24,12 @@ volumes:
   - name: RepoUniqueNormalisedIdentifier-api-keyvault-volume
     csiSecretProviderClass: RepoUniqueNormalisedIdentifier-api-vault
 
+# The vault's secrets, one file per secret, in the folder the app reads in container mode
+# (api/Program.cs). A folder outside /root, which the app's own user cannot read.
 volumeMounts:
   - name: RepoUniqueNormalisedIdentifier-api-keyvault-volume
     readOnly: true
-    mountPath: /root/.microsoft/usersecrets
+    mountPath: /mnt/secrets-store
 
 imagePullSecrets:
   - name: image-pull-secret
@@ -41,16 +43,40 @@ serviceAccount:
 
 podAnnotations: {}
 
-podSecurityContext: {}
+# Pod-level hardening: the pod runs as the image's own limited user, app (uid 1654, made by the
+# .NET base image and named in the Dockerfile), never as root.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1654
+  runAsGroup: 1654
+  fsGroup: 1654
+  seccompProfile:
+    type: RuntimeDefault
 
-securityContext: {}
+# Container-level hardening. The read-only disk needs the writable /tmp and /var/log/app folders
+# the deployment template mounts.
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  capabilities:
+    drop:
+      - ALL
 
 service:
   type: ClusterIP
   port: 80
   targetPort: <port-number>
 
-resources: {}
+# Sizes: what the pod asks the cluster to set aside, and the most memory it may use. No processor
+# limit, so a busy moment is never slowed down. 500M of memory is one slot on the rate card.
+resources:
+  requests:
+    cpu: 100m
+    memory: 256M
+  limits:
+    memory: 512M
+
 autoscaling:
   enabled: false
   minReplicas: 1
