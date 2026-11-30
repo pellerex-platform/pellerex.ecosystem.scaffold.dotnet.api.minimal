@@ -7,6 +7,7 @@ using CommonLibrary.Services;
 using CommonLibrary.Utils;
 using FluentValidation.AspNetCore;
 using HealthChecks.UI.Client;
+using Microsoft.ApplicationInsights.Extensibility;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Hosting;
@@ -109,6 +110,11 @@ namespace RepoUniquePascalIdentifier
             {
                 options.ConnectionString = appSettings.Monitoring.AzureApplicationConnectionString;
             });
+
+            // Request records and outgoing call records are sent without the query text of their
+            // address: no log holds a query string. A singleton: the library keeps one list of
+            // initializers for the app, and the initializer holds no state.
+            services.AddSingleton<ITelemetryInitializer, QueryTextRemovingTelemetryInitializer>();
         }
 
         private void ConfigureVersioning(IServiceCollection services)
