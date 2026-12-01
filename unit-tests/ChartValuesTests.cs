@@ -57,11 +57,12 @@ namespace RepoUniquePascalIdentifier.UnitTests
         }
 
         // Memory is given in M (millions of bytes), the unit the rate card counts in: 500M is one
-        // slot.
+        // slot. The test and staging areas, which the rate card does not bill (BILL-D4), book
+        // less (the owner's ask of 1 Dec 2026).
         [Test]
         [Arguments("production", "250m", "500M", "1000M")]
-        [Arguments("staging", "100m", "256M", "512M")]
-        [Arguments("qualityassurance", "100m", "256M", "512M")]
+        [Arguments("staging", "10m", "192M", "512M")]
+        [Arguments("qualityassurance", "10m", "192M", "512M")]
         public async Task Pod_DeclaresItsSizesWithNoProcessorLimit_WhenDeployed(
             string environment,
             string processorRequest,
