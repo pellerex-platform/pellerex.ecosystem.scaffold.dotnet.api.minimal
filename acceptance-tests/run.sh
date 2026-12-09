@@ -87,7 +87,13 @@ run_selected_tests() {
         TUNIT_DISABLE_LOGO=true TUNIT_DISABLE_HTML_REPORTER=true TUNIT_DISABLE_JSON_REPORT=true \
         TUNIT_DISABLE_JUNIT_REPORTER=true TUNIT_DISABLE_GITHUB_REPORTER=true TUNIT_DISABLE_ARTIFACT_UPLOAD=true
 
-    commit=$(git -C "$pack_folder" rev-parse HEAD 2>/dev/null) || commit=""
+    # The commit the pack's files were taken from. EngineeringOps runs the pack from its files alone,
+    # with no git history, so it names the commit in ACCEPTANCE_TESTS_COMMIT; everywhere else git
+    # tells it.
+    commit="${ACCEPTANCE_TESTS_COMMIT:-}"
+    if [ -z "$commit" ]; then
+        commit=$(git -C "$pack_folder" rev-parse HEAD 2>/dev/null) || commit=""
+    fi
     local shared=(--type "$test_type" --target "$target" --run-id "$run_id" --out "$result_path"
         --started-at "$started_at" --product-id "$product_id" --commit "$commit"
         --pipeline-run-id "${GITHUB_RUN_ID:-${BUILD_BUILDID:-}}")
