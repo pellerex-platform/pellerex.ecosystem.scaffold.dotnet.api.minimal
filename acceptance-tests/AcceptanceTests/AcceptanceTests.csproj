@@ -19,7 +19,7 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Pellerex.Testing" Version="1.0.0" />
+		<PackageReference Include="Pellerex.Testing" Version="2.0.0" />
 		<PackageReference Include="TUnit" Version="1.75.0" />
 	</ItemGroup>
 

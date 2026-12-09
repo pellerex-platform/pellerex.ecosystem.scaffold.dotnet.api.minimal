@@ -7,7 +7,7 @@ using Pellerex.Testing.Acceptance.Run;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
 using TUnit.Core;
-using static Pellerex.Testing.Acceptance.ClientHelper.AcceptanceConstants;
+using static Pellerex.Testing.Acceptance.AppClient.AcceptanceConstants;
 
 namespace AcceptanceTests.Examples
 {
