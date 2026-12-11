@@ -1,0 +1,154 @@
+# The acceptance tests of a pull request, the Azure DevOps twin of .github/workflows/pr.yaml.
+# azure-containers-pipelines.yml takes these steps only into a build that a pull request started,
+# after the app's image is built, so a build of the target branch runs exactly as before. The
+# target branch's build validation runs that pipeline for every pull request to it, and its build is
+# the one Pellerex reads, as it reads every build of the app.
+#
+# The steps stand the image just built up on the agent with the stand-up tool, run the acceptance
+# tests against it, keep their result file as the acceptance-tests artifact and pass or fail on the
+# tests' verdict. Pellerex reads the artifact once the build has finished, so nothing here sends
+# anything anywhere. The pull request's own code runs in these steps, so the one login they use,
+# the PellerexImageRegistry connection to Pellerex's image registry, opens nothing but the stand-up
+# tool's image: Pellerex sets it on the project when it makes the app.
+#
+# The run's folder is acceptance-tests in the agent's temporary folder. Every value a step hands on
+# is a build variable set by an earlier step: the stand-up step first sets each one empty, so a
+# later step reads an empty value, never the variable's unexpanded name, when it was not filled.
+
+parameters:
+  # The app's image the pipeline built before these steps, by its repository and tag.
+  - name: appImage
+    type: string
+
+  # The stand-up tool, Pellerex's image that starts the app and what it needs for the tests, at its
+  # v1 tag, which moves to each newest v1.x.y release. Its logic stays in the image: this file only
+  # calls it. It comes from Pellerex's image registry, which holds the images Pellerex hands to
+  # customers' pipelines and which Pellerex named here when it made the app.
+  - name: standupImage
+    type: string
+    default: "<pellerex-image-registry>/acceptance-test-standup-base:v1"
+
+steps:
+  # The tool is fetched first, and the login is gone again before the app or its tests run.
+  - task: Docker@2
+    inputs:
+      command: "login"
+      containerRegistry: "PellerexImageRegistry"
+    displayName: "Sign in to the Pellerex image registry"
+
+  - script: docker pull "$STANDUP_IMAGE"
+    displayName: "Fetch the stand-up tool"
+    env:
+      STANDUP_IMAGE: ${{ parameters.standupImage }}
+
+  - task: Docker@2
+    inputs:
+      command: "logout"
+      containerRegistry: "PellerexImageRegistry"
+    displayName: "Sign out of the Pellerex image registry"
+    condition: always()
+
+  # run.sh builds and runs the tests with .NET 10.
+  - task: UseDotNet@2
+    inputs:
+      packageType: "sdk"
+      version: "10.x"
+    displayName: "Use .NET 10"
+
+  # The stand-up tool reads everything about the app from acceptance-tests/standup.yaml, starts it
+  # on a network of its own and answers run-id=, target= and credentials= lines once the app is
+  # ready, which become this build's variables. When the app never gets ready, it writes the error
+  # result file, with the app's logs, at --out, and tears down what it started.
+  - script: |
+      echo "##vso[task.setvariable variable=acceptanceTestsStarted]true"
+      for variable in acceptanceTestsRunId acceptanceTestsTarget acceptanceTestsCredentials acceptanceTestsExitCode; do
+        echo "##vso[task.setvariable variable=$variable]"
+      done
+      work="$AGENT_TEMPDIRECTORY/acceptance-tests"
+      mkdir -p "$work"
+      docker run --rm --network host \
+        --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" \
+        --volume /var/run/docker.sock:/var/run/docker.sock \
+        --volume "$work:$work" --volume "$BUILD_SOURCESDIRECTORY:$BUILD_SOURCESDIRECTORY:ro" \
+        "$STANDUP_IMAGE" up \
+        --declaration "$BUILD_SOURCESDIRECTORY/acceptance-tests/standup.yaml" --image "$APP_IMAGE" \
+        --work "$work" --out "$work/result.json" >"$work/standup-answer.txt" || exit $?
+      while IFS='=' read -r name value; do
+        case "$name" in
+          run-id) echo "##vso[task.setvariable variable=acceptanceTestsRunId]$value" ;;
+          target) echo "##vso[task.setvariable variable=acceptanceTestsTarget]$value" ;;
+          credentials) echo "##vso[task.setvariable variable=acceptanceTestsCredentials]$value" ;;
+        esac
+      done <"$work/standup-answer.txt"
+    displayName: "Stand the app up"
+    env:
+      STANDUP_IMAGE: ${{ parameters.standupImage }}
+      APP_IMAGE: ${{ parameters.appImage }}
+
+  # The result names the commit Azure DevOps reports for this build, the one Pellerex reads as the
+  # run's commit. The step keeps the tests' exit code for the steps below rather than failing here,
+  # so the app is torn down and the result file kept whatever the verdict.
+  - script: |
+      code=0
+      bash acceptance-tests/run.sh --type Acceptance --target "$TARGET" \
+        --out "$AGENT_TEMPDIRECTORY/acceptance-tests/result.json" --run-id "$RUN_ID" || code=$?
+      echo "##vso[task.setvariable variable=acceptanceTestsExitCode]$code"
+    displayName: "Run the acceptance tests"
+    env:
+      ACCEPTANCE_TESTS_COMMIT: $(Build.SourceVersion)
+      ACCEPTANCE_TESTS_CREDENTIALS: $(acceptanceTestsCredentials)
+      TARGET: $(acceptanceTestsTarget)
+      RUN_ID: $(acceptanceTestsRunId)
+
+  # Down runs whatever happened, even when the build is cancelled. Given a red or error exit code
+  # it first adds the app's logs to the result file, with the run's secrets taken out.
+  - script: |
+      work="$AGENT_TEMPDIRECTORY/acceptance-tests"
+      exit_code=()
+      if [ -n "$EXIT_CODE" ]; then
+        exit_code=(--exit-code "$EXIT_CODE")
+      fi
+      docker run --rm --network host \
+        --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" \
+        --volume /var/run/docker.sock:/var/run/docker.sock \
+        --volume "$work:$work" --volume "$BUILD_SOURCESDIRECTORY:$BUILD_SOURCESDIRECTORY:ro" \
+        "$STANDUP_IMAGE" down \
+        --run-id "$RUN_ID" --work "$work" "${exit_code[@]}" --out "$work/result.json"
+    displayName: "Tear the app down"
+    condition: and(always(), ne(variables['acceptanceTestsRunId'], ''))
+    env:
+      STANDUP_IMAGE: ${{ parameters.standupImage }}
+      RUN_ID: $(acceptanceTestsRunId)
+      EXIT_CODE: $(acceptanceTestsExitCode)
+
+  # The result file goes up as the acceptance-tests artifact, the name Pellerex reads, whether the
+  # tests passed, failed or the run broke, so the build's page shows what failed, request by
+  # request. A run that wrote no file keeps no artifact.
+  - script: |
+      if [ -s "$AGENT_TEMPDIRECTORY/acceptance-tests/result.json" ]; then
+        echo "##vso[task.setvariable variable=acceptanceTestsResultKept]true"
+      else
+        echo "##vso[task.logissue type=warning]No acceptance test result file was written, so no acceptance-tests artifact is kept."
+      fi
+    displayName: "Look for the result file"
+    condition: and(succeededOrFailed(), eq(variables['acceptanceTestsStarted'], 'true'))
+
+  - task: PublishBuildArtifacts@1
+    inputs:
+      pathtoPublish: "$(Agent.TempDirectory)/acceptance-tests/result.json"
+      artifactName: "acceptance-tests"
+    displayName: "Keep the result file"
+    condition: and(succeededOrFailed(), eq(variables['acceptanceTestsResultKept'], 'true'))
+
+  # The build passes only when every test passed: 1 is a failed test, 2 a run that broke.
+  - script: |
+      case "$EXIT_CODE" in
+        0) echo "Every acceptance test passed." ;;
+        1) echo "##vso[task.logissue type=error]An acceptance test failed. The acceptance-tests artifact holds each test with its requests and answers."; exit 1 ;;
+        "") echo "##vso[task.logissue type=error]The acceptance tests did not run: the app never got ready, and the acceptance-tests artifact holds its logs."; exit 1 ;;
+        *) echo "##vso[task.logissue type=error]The acceptance test run broke (exit code $EXIT_CODE). The acceptance-tests artifact says why."; exit 1 ;;
+      esac
+    displayName: "Pass only when every acceptance test passed"
+    condition: and(succeededOrFailed(), eq(variables['acceptanceTestsStarted'], 'true'))
+    env:
+      EXIT_CODE: $(acceptanceTestsExitCode)
