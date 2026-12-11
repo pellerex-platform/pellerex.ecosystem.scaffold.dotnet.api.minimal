@@ -100,6 +100,7 @@ A production-ready, minimal .NET API template with Docker containerization, heal
 - **Set-up and tear-down.** Name each record a test creates with `TestData.Name("kind")`, create it through the app's API, and register how to remove it with `TestData.RemoveAfterTest(name, client => client.DeleteAsync(...))`. Tear-down removes it after the test, even when the test fails.
 - **Examples** are in `acceptance-tests/AcceptanceTests/Examples`: one Release test, one Acceptance test, and one of both.
 - **`standup.yaml`** tells the stand-up tool how to start this app in a container for a local run.
+- **Every pull request runs the Acceptance set.** On GitHub `.github/workflows/pr.yaml` does it, as the check named Acceptance tests; on Azure DevOps the app's build pipeline does it for a build a pull request started, with the steps in `infrastructure/azure-pull-request-checks.yml`. Either way the app's image is built, stood up on the build machine with the stand-up tool, and tested; the result file is kept as the `acceptance-tests` artifact, which Pellerex reads; and a failed or broken run stops the merge.
 
 ## 📋 What's Included
 

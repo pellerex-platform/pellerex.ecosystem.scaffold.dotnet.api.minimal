@@ -1,0 +1,153 @@
+name: Pull request check
+on:
+  pull_request:
+    branches: [main]
+
+# The check only reads the repository, so its token may do nothing else. The pull request's own
+# code runs in it, so the one secret it reads is a login to Pellerex's image registry that opens
+# nothing but the stand-up tool's image: Pellerex sets it on the repository when it makes the app.
+permissions:
+  contents: read
+
+# A newer push to the same pull request replaces the check still running for the older one.
+concurrency:
+  group: pull-request-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # The image this check builds of the app, kept on the runner only: nothing is pushed.
+  APP_IMAGE: pull-request-check/app:${{ github.sha }}
+  # The stand-up tool, Pellerex's image that starts the app and what it needs for the tests, at its
+  # v1 tag, which moves to each newest v1.x.y release, as cd.yaml takes the shared deploy workflow at
+  # @v1. Its logic stays in the image: this file only calls it. It comes from Pellerex's image
+  # registry, which holds the images Pellerex hands to customers' pipelines and which Pellerex named
+  # here when it made the app.
+  STANDUP_REGISTRY: <pellerex-image-registry>
+  STANDUP_IMAGE: <pellerex-image-registry>/acceptance-test-standup-base:v1
+
+# Every pull request to main builds the app's image, stands it up on the runner with the stand-up
+# tool, runs the acceptance tests against it, keeps their result file as the acceptance-tests
+# artifact and passes or fails on the tests' verdict. Pellerex reads the artifact once the run has
+# finished, so this workflow sends nothing anywhere. ci.yaml, which builds and pushes main, is not
+# changed by it.
+#
+# The job names ubuntu-24.04 rather than ubuntu-latest, as ci.yaml does, until the build has been
+# proven on Ubuntu 26. Each action is named by its full commit, the version beside it.
+jobs:
+  acceptance-tests:
+    name: Acceptance tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # The checkout keeps no token in its git settings, since the pull request's own code runs in
+      # the steps after it.
+      - name: Checkout (with LFS)
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          lfs: true
+          persist-credentials: false
+
+      # The tool is fetched before any of the pull request's code runs, and the login is gone again
+      # before the app's image is built.
+      - name: Fetch the stand-up tool
+        env:
+          REGISTRY_USERNAME: ${{ secrets.PELLEREX_AZURE_CONTAINERREGISTRY_USERNAME }}
+          REGISTRY_TOKEN: ${{ secrets.PELLEREX_AZURE_CONTAINERREGISTRY_TOKEN }}
+        run: |
+          if [ -z "$REGISTRY_USERNAME" ] || [ -z "$REGISTRY_TOKEN" ]; then
+            echo "::error::This repository holds no login for the stand-up tool, so the acceptance tests cannot run. Pellerex sets it when it makes the app."
+            exit 1
+          fi
+          printf '%s' "$REGISTRY_TOKEN" | docker login "$STANDUP_REGISTRY" --username "$REGISTRY_USERNAME" --password-stdin
+          code=0
+          docker pull "$STANDUP_IMAGE" || code=$?
+          docker logout "$STANDUP_REGISTRY"
+          exit "$code"
+
+      # run.sh builds and runs the tests with .NET 10.
+      - name: Use .NET 10
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: "10.x"
+
+      - name: Build the app's image
+        run: docker build --tag "$APP_IMAGE" .
+
+      # The stand-up tool reads everything about the app from acceptance-tests/standup.yaml, starts
+      # it on a network of its own and answers run-id=, target= and credentials= lines once the app
+      # is ready, which go straight into this step's outputs. When the app never gets ready, it
+      # writes the error result file, with the app's logs, at --out.
+      - name: Stand the app up
+        id: standup
+        run: |
+          work="$RUNNER_TEMP/acceptance-tests"
+          mkdir -p "$work"
+          echo "work=$work" >>"$GITHUB_OUTPUT"
+          docker run --rm --network host \
+            --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" \
+            --volume /var/run/docker.sock:/var/run/docker.sock \
+            --volume "$work:$work" --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" \
+            "$STANDUP_IMAGE" up \
+            --declaration "$GITHUB_WORKSPACE/acceptance-tests/standup.yaml" --image "$APP_IMAGE" \
+            --work "$work" --out "$work/result.json" >>"$GITHUB_OUTPUT"
+
+      # The result names the pull request's own head commit, the one Pellerex reads as this run's
+      # commit, where the runner checked out a merge commit of its own. The step keeps the tests'
+      # exit code for the steps below rather than failing here, so the app is torn down and the
+      # result file kept whatever the verdict.
+      - name: Run the acceptance tests
+        id: tests
+        env:
+          ACCEPTANCE_TESTS_COMMIT: ${{ github.event.pull_request.head.sha }}
+          ACCEPTANCE_TESTS_CREDENTIALS: ${{ steps.standup.outputs.credentials }}
+          TARGET: ${{ steps.standup.outputs.target }}
+          RUN_ID: ${{ steps.standup.outputs.run-id }}
+          WORK: ${{ steps.standup.outputs.work }}
+        run: |
+          code=0
+          bash acceptance-tests/run.sh --type Acceptance --target "$TARGET" --out "$WORK/result.json" --run-id "$RUN_ID" || code=$?
+          echo "exit-code=$code" >>"$GITHUB_OUTPUT"
+
+      # Down runs whatever happened, even when the check is cancelled. Given a red or error exit
+      # code it first adds the app's logs to the result file, with the run's secrets taken out.
+      - name: Tear the app down
+        if: always() && steps.standup.outputs.run-id != ''
+        env:
+          RUN_ID: ${{ steps.standup.outputs.run-id }}
+          WORK: ${{ steps.standup.outputs.work }}
+          EXIT_CODE: ${{ steps.tests.outputs.exit-code }}
+        run: |
+          exit_code=()
+          if [ -n "$EXIT_CODE" ]; then
+            exit_code=(--exit-code "$EXIT_CODE")
+          fi
+          docker run --rm --network host \
+            --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" \
+            --volume /var/run/docker.sock:/var/run/docker.sock \
+            --volume "$WORK:$WORK" --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" \
+            "$STANDUP_IMAGE" down \
+            --run-id "$RUN_ID" --work "$WORK" "${exit_code[@]}" --out "$WORK/result.json"
+
+      # The result file goes up as the acceptance-tests artifact, the name Pellerex reads, whether
+      # the tests passed, failed or the run broke, so the check's page shows what failed, request
+      # by request.
+      - name: Keep the result file
+        if: ${{ !cancelled() && steps.standup.outputs.work != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: acceptance-tests
+          path: ${{ steps.standup.outputs.work }}/result.json
+          if-no-files-found: warn
+
+      # The check passes only when every test passed: 1 is a failed test, 2 a run that broke.
+      - name: Pass only when every acceptance test passed
+        if: ${{ !cancelled() }}
+        env:
+          EXIT_CODE: ${{ steps.tests.outputs.exit-code }}
+        run: |
+          case "$EXIT_CODE" in
+            0) echo "Every acceptance test passed." ;;
+            1) echo "::error::An acceptance test failed. The acceptance-tests artifact holds each test with its requests and answers."; exit 1 ;;
+            "") echo "::error::The acceptance tests did not run: the stand-up tool could not be fetched, the app's image did not build, or the app never got ready, in which case the acceptance-tests artifact holds its logs."; exit 1 ;;
+            *) echo "::error::The acceptance test run broke (exit code $EXIT_CODE). The acceptance-tests artifact says why."; exit 1 ;;
+          esac

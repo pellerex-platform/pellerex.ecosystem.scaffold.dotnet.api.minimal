@@ -59,6 +59,14 @@ steps:
         latest
         v1.0.0
 
+  # A build that a pull request started also runs the app's acceptance tests against the image
+  # just built (azure-pull-request-checks.yml). Every other build leaves those steps out, so a
+  # build of the target branch runs exactly as before.
+  - ${{ if eq(variables['Build.Reason'], 'PullRequest') }}:
+    - template: azure-pull-request-checks.yml
+      parameters:
+        appImage: "$(dockerRepositoryName):$(Build.SourceVersion)"
+
   # Only the target branch pushes. On every other branch this step is left out of the
   # pipeline, so a run there never asks for the DockerHub connection, which Azure DevOps gives
   # to the target branch alone.
