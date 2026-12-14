@@ -1,6 +1,5 @@
 using System;
 using System.Net;
-using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Pellerex.Testing.Acceptance.Run;
 using TUnit.Assertions;
@@ -34,10 +33,10 @@ namespace AcceptanceTests.Examples
             {
                 Console.WriteLine($"Asking {route} whether the app is healthy");
                 using var reply = await api.GetAsync(route);
-                var answer = JsonNode.Parse(await reply.Content.ReadAsStringAsync());
+                var answer = await reply.Content.ReadAsStringAsync();
 
                 await Assert.That(reply.StatusCode).IsEqualTo(HttpStatusCode.OK);
-                await Assert.That(answer?["status"]?.GetValue<string>()).IsEqualTo("Healthy");
+                await Assert.That(answer).IsEqualTo("Healthy");
             }
         }
     }

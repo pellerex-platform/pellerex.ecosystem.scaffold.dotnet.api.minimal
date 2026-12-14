@@ -26,6 +26,10 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
             using var client = factory.CreateClient();
 
+            // The health routes answer Healthy once the health test has run for the first time,
+            // a moment after the app starts.
+            await HealthRouteTests.WaitForTheFirstHealthTestAsync(client);
+
             using var reply = await client.GetAsync(route);
 
             await Assert.That(reply.StatusCode).IsEqualTo(HttpStatusCode.OK);

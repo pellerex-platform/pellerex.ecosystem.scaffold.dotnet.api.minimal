@@ -1,3 +1,4 @@
+using CommonLibrary.Health;
 using RepoUniquePascalIdentifier.Configuration;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
@@ -45,7 +46,15 @@ namespace RepoUniquePascalIdentifier
                 .ConfigureWebHostDefaults(webBuilder =>
                 {
                     webBuilder.UseStartup<Startup>();
-                }).ConfigureLogging(logging =>
+                })
+                // Started after the web host, so the health test starts once Startup.Configure has
+                // finished: start-up work added there, such as a database update, is done before
+                // the first test.
+                .ConfigureServices(services =>
+                {
+                    services.StartHealthTest();
+                })
+                .ConfigureLogging(logging =>
                 {
                     logging.ClearProviders();
                     logging.SetMinimumLevel(Microsoft.Extensions.Logging.LogLevel.Trace);
