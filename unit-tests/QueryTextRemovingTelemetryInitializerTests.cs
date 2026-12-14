@@ -34,7 +34,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
     [NotInParallel(OneAppRecordedAtATime)]
     public class QueryTextRemovingTelemetryInitializerTests
     {
-        private const string OneAppRecordedAtATime = "OneAppRecordedAtATime";
+        public const string OneAppRecordedAtATime = "OneAppRecordedAtATime";
 
         // A store on a reserved name that never resolves: the records stay in the stand-in channel.
         private const string ConnectionStringOfAStoreNobodyReaches =
@@ -187,10 +187,12 @@ namespace RepoUniquePascalIdentifier.UnitTests
             await Assert.That(logLineSent?.Message).IsEqualTo("Is the order paid?");
         }
 
-        // The app the given factory starts, its telemetry on and its records kept in the given
-        // channel. The live view and the cloud's machine details would call addresses outside the
-        // process, and sampling could leave out the record a test waits for.
-        private static WebApplicationFactory<Program> WithRecordsKeptIn(
+        /// <summary>
+        /// The app the given factory starts, its telemetry on and its records kept in the given
+        /// channel. The live view and the cloud's machine details would call addresses outside the
+        /// process, and sampling could leave out the record a test waits for.
+        /// </summary>
+        public static WebApplicationFactory<Program> WithRecordsKeptIn(
             WebApplicationFactory<Program> factory,
             TelemetryChannelMock channel
         )
@@ -211,9 +213,11 @@ namespace RepoUniquePascalIdentifier.UnitTests
             );
         }
 
-        // The W3C trace header a caller sends: the request record carries its trace id, so the test
-        // reads the record of the call it made and of no other.
-        private static string ATraceParentFor(ActivityTraceId traceId)
+        /// <summary>
+        /// The W3C trace header a caller sends: the request record carries its trace id, so the test
+        /// reads the record of the call it made and of no other.
+        /// </summary>
+        public static string ATraceParentFor(ActivityTraceId traceId)
         {
             return $"00-{traceId.ToHexString()}-{ActivitySpanId.CreateRandom().ToHexString()}-01";
         }

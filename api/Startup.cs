@@ -2,14 +2,13 @@ using CommonLibrary;
 using CommonLibrary.Abstract;
 using CommonLibrary.Attributes;
 using CommonLibrary.Extensions;
+using CommonLibrary.Health;
 using CommonLibrary.Repository.Abstract;
 using CommonLibrary.Services;
 using CommonLibrary.Utils;
 using FluentValidation.AspNetCore;
-using HealthChecks.UI.Client;
 using Microsoft.ApplicationInsights.Extensibility;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -21,6 +20,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.OpenApi.Models;
 using RepoUniquePascalIdentifier.Configuration;
 using Serilog;
+using Serilog.Events;
 using System;
 using System.IO;
 
@@ -77,8 +77,16 @@ namespace RepoUniquePascalIdentifier
                 options.Providers.Add<GzipCompressionProvider>();
             });
 
-            services.AddHealthChecks()
-                .AddCheck<ApiHealthCheck>("Check API Health");
+            // The health test (CommonLibrary) runs every check tagged as tested, when the app
+            // starts and then once a minute, and the three health addresses answer from its last
+            // result. False means they answer what the test found. The template has nothing to
+            // test, so every test passes. Add a check for each thing this app cannot work without,
+            // such as its database, to what AddHealthTest returns, and give it the tested tag: a
+            // check without the tag is never run. With a check class of the app's own:
+            //
+            //     services.AddHealthTest(false)
+            //         .AddCheck<DatabaseHealthCheck>("database", tags: new[] { CommonLibrary.Constants.Health.TestedTag });
+            services.AddHealthTest(false);
 
             ConfigureVersioning(services);
 
@@ -110,6 +118,11 @@ namespace RepoUniquePascalIdentifier
             {
                 options.ConnectionString = appSettings.Monitoring.AzureApplicationConnectionString;
             });
+
+            // Keeps the health traffic out of Application Insights: the request record of each
+            // call to a health address, and the records of the calls the health test itself makes.
+            // The health test's own log line already says what was tested and how long it took.
+            services.AddApplicationInsightsTelemetryProcessor<HealthTelemetryProcessor>();
 
             // Request records and outgoing call records are sent without the query text of their
             // address: no log holds a query string. A singleton: the library keeps one list of
@@ -255,30 +268,36 @@ namespace RepoUniquePascalIdentifier
                 app.UseCors(CorsPolicyName);
             }
 
-            app.UseSerilogRequestLogging();
+            app.UseSerilogRequestLogging(options =>
+            {
+                // A call to a health address writes no request line: Kubernetes makes one every
+                // minute, and the health test writes its own line. Verbose is below the level the
+                // log keeps. Every other call is given the level Serilog itself gives it.
+                var serilogDefaultGetLevel = options.GetLevel;
+
+                options.GetLevel = (httpContext, elapsed, exception) =>
+                {
+                    if (httpContext.Request.Path.IsHealthTestAddress())
+                    {
+                        return LogEventLevel.Verbose;
+                    }
+
+                    return serilogDefaultGetLevel(httpContext, elapsed, exception);
+                };
+            });
+
             app.UseMiddleware<LogContextEnrichment>();
 
             app.ConfigureCustomExceptionMiddleware();
 
             app.UseEndpoints(endpoints =>
             {
-                endpoints.MapHealthChecks("/health/startup", new HealthCheckOptions()
-                {
-                    Predicate = _ => true,
-                    ResponseWriter = UIResponseWriter.WriteHealthCheckUIResponse
-                });
-
-                endpoints.MapHealthChecks("/health/live", new HealthCheckOptions()
-                {
-                    Predicate = _ => true,
-                    ResponseWriter = UIResponseWriter.WriteHealthCheckUIResponse
-                });
-
-                endpoints.MapHealthChecks("/health/ready", new HealthCheckOptions()
-                {
-                    Predicate = _ => true,
-                    ResponseWriter = UIResponseWriter.WriteHealthCheckUIResponse
-                });
+                // /health/startup, /health/live and /health/ready. Each answers one word from the
+                // health test's last result, Healthy (200) or Unhealthy (503). Anyone can call
+                // them, so what failed and why goes to the health test's log line only. Microsoft's
+                // health check service would add an Error line for every Unhealthy answer, which
+                // appsettings.json keeps out (Serilog:MinimumLevel:Override).
+                endpoints.MapHealthTestAddresses();
 
                 endpoints.MapControllerRoute(
                 name: "default",
