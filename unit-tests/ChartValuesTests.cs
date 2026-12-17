@@ -11,10 +11,11 @@ namespace RepoUniquePascalIdentifier.UnitTests
 {
     /// <summary>
     /// How the cluster runs the app, read as text from the chart's values file for each environment
-    /// (infrastructure/Helm) and from the Dockerfile: as the image's own limited user, never root,
-    /// on a read-only disk with no way to gain more rights, with the vault mounted where the app
-    /// reads its secrets, and with its sizes declared and no processor limit. Comment lines and
-    /// empty lines are left out of each block, so only the settings themselves are compared.
+    /// and its deployment template (infrastructure/Helm) and from the Dockerfile: as the image's own
+    /// limited user, never root, on a read-only disk with no way to gain more rights, with the vault
+    /// mounted where the app reads its secrets, with its sizes declared and no processor limit, and
+    /// with its three health addresses checked. Comment lines and empty lines are left out of each
+    /// block, so only the settings themselves are compared.
     /// </summary>
     public class ChartValuesTests
     {
@@ -42,6 +43,35 @@ namespace RepoUniquePascalIdentifier.UnitTests
               capabilities:
                 drop:
                   - ALL
+            """;
+
+        private const string StartupCheck = """
+            startupProbe:
+              httpGet:
+                path: /health/startup
+                port: http
+              periodSeconds: 5
+              failureThreshold: 24
+            """;
+
+        private const string ReadinessCheck = """
+            readinessProbe:
+              httpGet:
+                path: /health/ready
+                port: http
+              periodSeconds: 60
+              timeoutSeconds: 5
+              failureThreshold: 2
+            """;
+
+        private const string LivenessCheck = """
+            livenessProbe:
+              httpGet:
+                path: /health/live
+                port: http
+              periodSeconds: 60
+              timeoutSeconds: 5
+              failureThreshold: 5
             """;
 
         [Test]
@@ -144,6 +174,20 @@ namespace RepoUniquePascalIdentifier.UnitTests
             await Assert.That(Block(values, "volumeMounts")).Contains($"mountPath: {Program.SecretsFolder}");
         }
 
+        // The health test runs once a minute, and the cluster checks its result at two speeds: a
+        // copy is out of traffic after two failed checks and restarted after five, about 5 minutes,
+        // and an answer that takes over 5 seconds counts as failed.
+        [Test]
+        [Arguments("startupProbe", StartupCheck)]
+        [Arguments("readinessProbe", ReadinessCheck)]
+        [Arguments("livenessProbe", LivenessCheck)]
+        public async Task Cluster_ChecksEachHealthAddressAtItsOwnPace_WhenDeployed(string check, string settings)
+        {
+            await Assert
+                .That(Block(ReadAppContainer(), check))
+                .IsEqualTo(settings.ReplaceLineEndings("\n"));
+        }
+
         [Test]
         public async Task Image_RunsAsTheBaseImageAppUser_WhenTheContainerStarts()
         {
@@ -162,6 +206,20 @@ namespace RepoUniquePascalIdentifier.UnitTests
             return File.ReadAllLines(
                 Path.Combine(RepositoryFolder(), "infrastructure", "Helm", $"values.{environment}.yaml")
             );
+        }
+
+        // The settings of the app's container in the deployment template, moved to the left edge so
+        // that each one reads as a top-level setting.
+        private static string[] ReadAppContainer()
+        {
+            const string ContainerIndent = "          ";
+
+            return File.ReadAllLines(
+                    Path.Combine(RepositoryFolder(), "infrastructure", "Helm", "templates", "deployment.yaml")
+                )
+                .Where(line => line.StartsWith(ContainerIndent, StringComparison.Ordinal))
+                .Select(line => line[ContainerIndent.Length..])
+                .ToArray();
         }
 
         // A top-level setting with everything indented under it, up to the next top-level setting,
