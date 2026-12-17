@@ -87,6 +87,51 @@ namespace RepoUniquePascalIdentifier.UnitTests
                 );
         }
 
+        // Off until the app's owner switches it on, since every copy in production counts on the app's
+        // bill. Its fewest copies are the copies the app runs with it off, so switching it on never
+        // takes a copy away.
+        [Test]
+        [Arguments("production", 2)]
+        [Arguments("staging", 1)]
+        [Arguments("qualityassurance", 1)]
+        public async Task Autoscaler_IsOffAndNeverBelowTheCopiesTheAppRuns_WhenDeployed(
+            string environment,
+            int copies
+        )
+        {
+            var values = ReadValuesFile(environment);
+
+            await Assert.That(values).Contains($"replicaCount: {copies}");
+            await Assert
+                .That(Block(values, "autoscaling"))
+                .IsEqualTo(
+                    $"""
+                    autoscaling:
+                      enabled: false
+                      minReplicas: {copies}
+                      maxReplicas: 4
+                      targetCPUAverageValue: 150m
+                    """.ReplaceLineEndings("\n")
+                );
+        }
+
+        // The autoscaler's template reads every autoscaling setting in the values files, so none of
+        // them is ignored.
+        [Test]
+        public async Task Autoscaler_ActsOnEverySettingTheValuesFilesGiveIt_WhenSwitchedOn()
+        {
+            var autoscaler = await File.ReadAllTextAsync(
+                Path.Combine(RepositoryFolder(), "infrastructure", "Helm", "templates", "hpa.yaml")
+            );
+
+            var settings = Block(ReadValuesFile("production"), "autoscaling").Split('\n').Skip(1);
+
+            foreach (var setting in settings)
+            {
+                await Assert.That(autoscaler).Contains($".Values.autoscaling.{setting.Trim().Split(':')[0]} }}}}");
+            }
+        }
+
         [Test]
         [Arguments("production")]
         [Arguments("staging")]
