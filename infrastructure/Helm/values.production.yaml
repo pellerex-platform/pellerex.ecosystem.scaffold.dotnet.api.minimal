@@ -68,11 +68,14 @@ service:
   port: 80
   targetPort: <port-number>
 
-# Sizes: what the pod asks the cluster to set aside, and the most memory it may use. No processor
-# limit, so a busy moment is never slowed down. 500M of memory is one slot on the rate card.
+# Sizes: what the pod asks the cluster to set aside, and the most memory it may use. 60m sets
+# aside a sixteenth of a processor core (the owner's A of 17 Dec 2026; the quarter core on the
+# rate card is a burst, not a reservation). No processor limit, so a busy moment uses any
+# processor the node has spare, and is slowed only when the node itself is busy. 500M of memory
+# is one slot on the rate card.
 resources:
   requests:
-    cpu: 250m
+    cpu: 60m
     memory: 500M
   limits:
     memory: 1000M
