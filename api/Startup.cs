@@ -23,6 +23,8 @@ using Serilog;
 using Serilog.Events;
 using System;
 using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace RepoUniquePascalIdentifier
 {
@@ -135,17 +137,20 @@ namespace RepoUniquePascalIdentifier
             services.AddControllersWithViews(o =>
             {
                 o.UseGeneralRoutePrefix("/v{version:apiVersion}");
-            }).AddNewtonsoftJson(options =>
+            }).AddJsonOptions(options =>
             {
-                options.SerializerSettings.MaxDepth = 1;
-                options.SerializerSettings.DateFormatString = "yyyy'-'MM'-'dd'T'HH':'mm':'ss.FFFFFFFKZ";
-                options.SerializerSettings.NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore;
-                // camelCase keys + emit default-valued members (e.g. a false bool), matching the
-                // Pellerex .NET convention (IdentityApi/JobRunnerApi) and the other-language
-                // scaffolds' camelCase output.
-                options.SerializerSettings.DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Include;
-                options.SerializerSettings.ContractResolver =
-                    new Newtonsoft.Json.Serialization.CamelCasePropertyNamesContractResolver();
+                // How deep a request body may nest, objects and lists both counted: far more than
+                // an ordinary request needs, and a body nested past it is refused with 400. It
+                // stays well under 32, where ASP.NET Core's own check of the request model gives
+                // up and the caller would get a 500. It holds for replies too, so one that loops
+                // back to itself fails instead of never ending.
+                options.JsonSerializerOptions.MaxDepth = 16;
+                // Names are in camelCase, a dictionary's keys too, as in the other-language
+                // scaffolds. A value that is null is left out, and one that is zero or false is
+                // sent.
+                options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+                options.JsonSerializerOptions.DictionaryKeyPolicy = JsonNamingPolicy.CamelCase;
+                options.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
             });
 
             services.AddApiVersioning(o => o.ReportApiVersions = true);
@@ -187,6 +192,12 @@ namespace RepoUniquePascalIdentifier
         {
             var appSettings = BuildConfiguration().Get<AppSettings>();
             services.AddSingleton(appSettings);
+
+            // The app's secrets, read once, when the app starts: a controller takes AppSecrets and
+            // reads nothing on a request. They come from the host's configuration, the only one
+            // that holds the vault's files and a developer's own secrets (Program).
+            services.AddSingleton(Configuration.Get<AppSecrets>());
+
             return appSettings;
         }
 

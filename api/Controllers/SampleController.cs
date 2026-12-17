@@ -1,5 +1,4 @@
 ﻿using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Configuration;
 using System.Threading.Tasks;
 
 namespace RepoUniquePascalIdentifier.Controllers
@@ -10,10 +9,9 @@ namespace RepoUniquePascalIdentifier.Controllers
     {
         private readonly AppSecrets appSecrets;
 
-        public SampleController(
-            IConfiguration configuration)
+        public SampleController(AppSecrets appSecrets)
         {
-            this.appSecrets = configuration.Get<AppSecrets>();
+            this.appSecrets = appSecrets;
         }
 
         [HttpGet("hello")]

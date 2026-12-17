@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
 using TUnit.Core;
@@ -63,6 +64,26 @@ namespace RepoUniquePascalIdentifier.UnitTests
                 .That(JsonNode.Parse(body)?["dbConnectionStringConfigured"]?.GetValue<bool>())
                 .IsTrue();
             await Assert.That(body).DoesNotContain(SecretValue);
+        }
+
+        // A request reads no secret from the configuration: the sample route still has the one the
+        // app started with after the configuration has lost it.
+        [Test]
+        public async Task Secrets_AreReadOnce_WhenTheAppStarts()
+        {
+            using var factory = new WebApplicationFactory<Program>();
+
+            using var app = factory.WithWebHostBuilder(builder => builder.UseSetting(SecretFileName, SecretValue));
+
+            using var client = app.CreateClient();
+
+            app.Services.GetRequiredService<IConfiguration>()[SecretFileName] = string.Empty;
+
+            var body = await client.GetStringAsync(SampleRoute);
+
+            await Assert
+                .That(JsonNode.Parse(body)?["dbConnectionStringConfigured"]?.GetValue<bool>())
+                .IsTrue();
         }
 
         // An app made without a vault runs in container mode with no secrets folder mounted
