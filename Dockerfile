@@ -6,7 +6,10 @@ WORKDIR /app
 EXPOSE <port-number>
 ENV ASPNETCORE_URLS=http://*:<port-number>
 
-FROM --platform=$TARGETARCH mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# The build runs on the build machine's own chip ($BUILDPLATFORM), never under emulation: what it
+# hands the final stage is portable .NET (no runtime identifier), the same on either chip. Only the
+# base and final stages are built once for each chip type the image carries ($TARGETARCH).
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 
 ENV DOTNET_SYSTEM_NET_HTTP_USESOCKETSHTTPHANDLER=0
 
