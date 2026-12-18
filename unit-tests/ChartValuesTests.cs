@@ -13,9 +13,9 @@ namespace RepoUniquePascalIdentifier.UnitTests
     /// How the cluster runs the app, read as text from the chart's values file for each environment
     /// and its deployment template (infrastructure/Helm) and from the Dockerfile: as the image's own
     /// limited user, never root, on a read-only disk with no way to gain more rights, with the vault
-    /// mounted where the app reads its secrets, with its sizes declared and no processor limit, and
-    /// with its three health addresses checked. Comment lines and empty lines are left out of each
-    /// block, so only the settings themselves are compared.
+    /// mounted where the app reads its secrets, with its sizes declared and no processor limit, with
+    /// no key to the cluster's own API, and with its three health addresses checked. Comment lines
+    /// and empty lines are left out of each block, so only the settings themselves are compared.
     /// </summary>
     public class ChartValuesTests
     {
@@ -188,6 +188,14 @@ namespace RepoUniquePascalIdentifier.UnitTests
                 .IsEqualTo(settings.ReplaceLineEndings("\n"));
         }
 
+        // The pod carries no key to the cluster's own API: the app never calls it, and the vault is
+        // read with the node's own identity, not with that key.
+        [Test]
+        public async Task Pod_CarriesNoKeyToTheClusterApi_WhenDeployed()
+        {
+            await Assert.That(ReadPodSettings()).Contains("automountServiceAccountToken: false");
+        }
+
         [Test]
         public async Task Image_RunsAsTheBaseImageAppUser_WhenTheContainerStarts()
         {
@@ -219,6 +227,21 @@ namespace RepoUniquePascalIdentifier.UnitTests
                 )
                 .Where(line => line.StartsWith(ContainerIndent, StringComparison.Ordinal))
                 .Select(line => line[ContainerIndent.Length..])
+                .ToArray();
+        }
+
+        // The settings one level under the pod's spec in the deployment template, moved to the left
+        // edge: the lines indented exactly as the pod's own settings are.
+        private static string[] ReadPodSettings()
+        {
+            const string PodIndent = "      ";
+
+            return File.ReadAllLines(
+                    Path.Combine(RepositoryFolder(), "infrastructure", "Helm", "templates", "deployment.yaml")
+                )
+                .Where(line => line.StartsWith(PodIndent, StringComparison.Ordinal))
+                .Select(line => line[PodIndent.Length..])
+                .Where(line => line.Length > 0 && line[0] != ' ')
                 .ToArray();
         }
 
