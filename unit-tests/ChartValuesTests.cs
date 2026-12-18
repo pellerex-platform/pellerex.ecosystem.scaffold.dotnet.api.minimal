@@ -14,8 +14,9 @@ namespace RepoUniquePascalIdentifier.UnitTests
     /// and its deployment template (infrastructure/Helm) and from the Dockerfile: as the image's own
     /// limited user, never root, on a read-only disk with no way to gain more rights, with the vault
     /// mounted where the app reads its secrets, with its sizes declared and no processor limit, with
-    /// no key to the cluster's own API, and with its three health addresses checked. Comment lines
-    /// and empty lines are left out of each block, so only the settings themselves are compared.
+    /// no key to the cluster's own API, with its three health addresses checked, and with a wait and
+    /// time enough to finish its calls when a pod leaves. Comment lines and empty lines are left out
+    /// of each block, so only the settings themselves are compared.
     /// </summary>
     public class ChartValuesTests
     {
@@ -73,6 +74,15 @@ namespace RepoUniquePascalIdentifier.UnitTests
               timeoutSeconds: 5
               failureThreshold: 5
             """;
+
+        private const string StopWait = """
+            lifecycle:
+              preStop:
+                sleep:
+                  seconds: 15
+            """;
+
+        private const string StopTimeSetting = "terminationGracePeriodSeconds";
 
         [Test]
         [Arguments("production")]
@@ -194,6 +204,28 @@ namespace RepoUniquePascalIdentifier.UnitTests
         public async Task Pod_CarriesNoKeyToTheClusterApi_WhenDeployed()
         {
             await Assert.That(ReadPodSettings()).Contains("automountServiceAccountToken: false");
+        }
+
+        // A pod that leaves, when the app is updated or scaled in, waits 15 seconds before the app is
+        // told to stop, so the front door stops sending to it first. The app then has up to 100
+        // seconds to finish the calls it holds, where .NET's default is 30, and the pod has 120 in
+        // all before Kubernetes stops it outright (the owner's A of 19 Dec 2026).
+        [Test]
+        public async Task Pod_WaitsAndFinishesItsCallsBeforeItStops_WhenItLeaves()
+        {
+            var deployment = File.ReadAllLines(
+                Path.Combine(RepositoryFolder(), "infrastructure", "Helm", "templates", "deployment.yaml")
+            );
+
+            var appContainer = ReadAppContainer();
+
+            var drainSetting = Array.IndexOf(appContainer, "  - name: DOTNET_SHUTDOWNTIMEOUTSECONDS");
+
+            await Assert.That(ReadPodSettings()).Contains($"{StopTimeSetting}: 120");
+            await Assert.That(deployment.Count(line => line.TrimStart().StartsWith($"{StopTimeSetting}:", StringComparison.Ordinal))).IsEqualTo(1);
+            await Assert.That(Block(appContainer, "lifecycle")).IsEqualTo(StopWait.ReplaceLineEndings("\n"));
+            await Assert.That(drainSetting).IsGreaterThanOrEqualTo(0);
+            await Assert.That(appContainer[drainSetting + 1]).IsEqualTo("    value: \"100\"");
         }
 
         [Test]

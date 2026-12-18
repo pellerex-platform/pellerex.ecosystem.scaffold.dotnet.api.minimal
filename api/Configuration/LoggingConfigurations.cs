@@ -34,12 +34,7 @@ namespace RepoUniquePascalIdentifier.Configuration
 
             if (hosted && hasLogStore)
             {
-                var logStore = new TelemetryConfiguration { ConnectionString = connectionString };
-
-                // Stamps each log message with the request it was written in, so a request can be read with its messages
-                logStore.TelemetryInitializers.Add(new OperationCorrelationTelemetryInitializer());
-
-                loggerConfiguration.WriteTo.ApplicationInsights(logStore, TelemetryConverter.Traces);
+                loggerConfiguration.WriteTo.ApplicationInsights(BuildLogStoreTelemetryConfiguration(connectionString), TelemetryConverter.Traces);
             }
 
             Log.Logger = loggerConfiguration.CreateLogger();
@@ -50,6 +45,25 @@ namespace RepoUniquePascalIdentifier.Configuration
             }
 
             return Log.Logger;
+        }
+
+        /// <summary>
+        /// The telemetry configuration the log messages and exceptions reach the log store
+        /// through. It is the logger's own: the logger is built before the app starts, so before
+        /// the configuration the app's other records go through (<see cref="Startup"/>), and the
+        /// telemetry initializers each needs are added to each.
+        /// </summary>
+        public static TelemetryConfiguration BuildLogStoreTelemetryConfiguration(string connectionString)
+        {
+            var logStore = new TelemetryConfiguration { ConnectionString = connectionString };
+
+            // Stamps each log message with the request it was written in, so a request can be read with its messages
+            logStore.TelemetryInitializers.Add(new OperationCorrelationTelemetryInitializer());
+
+            // Names the app as the cloud role of each log message and exception, as on the app's other records
+            logStore.TelemetryInitializers.Add(new CloudRoleNameTelemetryInitializer());
+
+            return logStore;
         }
     }
 }

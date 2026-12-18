@@ -2,6 +2,7 @@ using CommonLibrary.Health;
 using RepoUniquePascalIdentifier.Configuration;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Serilog;
@@ -43,6 +44,13 @@ namespace RepoUniquePascalIdentifier
             //CreateDefaultBuilder calls AddUserSecrets when the EnvironmentName is Development. Secrets will be access through IConfiguration[Movies:ServiceApiKey]
             Host.CreateDefaultBuilder(args)
                 .UseSerilog()
+                // Registered before the web host, so it stops after it: the host stops its hosted
+                // services in the reverse order, and the web server finishes the calls under way
+                // when it stops, so the records of the last calls are made before they are sent.
+                .ConfigureServices(services =>
+                {
+                    services.AddHostedService<TelemetryFlushOnStopHostedService>();
+                })
                 .ConfigureWebHostDefaults(webBuilder =>
                 {
                     webBuilder.UseStartup<Startup>();

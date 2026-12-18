@@ -37,7 +37,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
         public const string OneAppRecordedAtATime = "OneAppRecordedAtATime";
 
         // A store on a reserved name that never resolves: the records stay in the stand-in channel.
-        private const string ConnectionStringOfAStoreNobodyReaches =
+        public const string ConnectionStringOfAStoreNobodyReaches =
             "InstrumentationKey=00000000-0000-0000-0000-000000000000;IngestionEndpoint=https://telemetry.invalid/";
 
         // The query the platform's gateway adds to every call it forwards.
@@ -46,7 +46,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
         // Nothing listens on this port of the computer the tests run on, so the call fails at once
         // without leaving the computer, and the library records it all the same.
-        private const string CalledAddress = "http://127.0.0.1:9/v1/orders";
+        public const string CalledAddress = "http://127.0.0.1:9/v1/orders";
         private const string CalledAddressWithQueryText = "http://127.0.0.1:9/v1/orders?Key=Value";
 
         // The library labels a call to Azure storage with its service instead of Http, keeping the
