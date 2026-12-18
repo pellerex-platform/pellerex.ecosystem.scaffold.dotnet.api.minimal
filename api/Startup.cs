@@ -130,6 +130,11 @@ namespace RepoUniquePascalIdentifier
             // address: no log holds a query string. A singleton: the library keeps one list of
             // initializers for the app, and the initializer holds no state.
             services.AddSingleton<ITelemetryInitializer, QueryTextRemovingTelemetryInitializer>();
+
+            // Every record names the app as its cloud role, so the monitor can tell which app sent
+            // it. A singleton, as the one above. The log lines are named in LoggingConfigurations:
+            // they reach the log store through a telemetry configuration of their own.
+            services.AddSingleton<ITelemetryInitializer, CloudRoleNameTelemetryInitializer>();
         }
 
         private void ConfigureVersioning(IServiceCollection services)
