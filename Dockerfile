@@ -15,12 +15,12 @@ ENV DOTNET_SYSTEM_NET_HTTP_USESOCKETSHTTPHANDLER=0
 
 WORKDIR /src
 
+# The restore reads nuget.config, whose package source mapping takes Pellerex packages from the
+# Common feed only, so a package of the same name on nuget.org can never be used instead.
+COPY ["nuget.config", "./"]
 COPY ["api/RepoUniquePascalIdentifier.csproj", "api/"]
 
-RUN dotnet restore \
-	-s https://api.nuget.org/v3/index.json \
-	-s https://pkgs.dev.azure.com/Pellerex/Public/_packaging/CommonLibrary/nuget/v3/index.json \
-	"api/RepoUniquePascalIdentifier.csproj"
+RUN dotnet restore "api/RepoUniquePascalIdentifier.csproj" --configfile nuget.config
 
 COPY . . 
 
