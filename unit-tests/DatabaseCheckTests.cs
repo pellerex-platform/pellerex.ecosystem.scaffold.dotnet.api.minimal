@@ -134,11 +134,13 @@ namespace RepoUniquePascalIdentifier.UnitTests
         }
 
         // The check opens a connection of its own, never one the app's pool already holds, so a
-        // password changed since the app's last call is found. The connection stays encrypted with
-        // the server's certificate checked, the password reaches the driver whole, and the check
-        // runs one query that reads no table and saves nothing.
+        // password changed since the app's last call is found, and opens it once, without the
+        // driver's own second try 10 seconds later, so a refusal the database gives is logged as
+        // that refusal and not as a wait that ran out. The connection stays encrypted with the
+        // server's certificate checked, the password reaches the driver whole, and the check runs
+        // one query that reads no table and saves nothing.
         [Test]
-        public async Task DatabaseCheck_OpensANewEncryptedConnectionToTheAppsDatabaseAndRunsOneReadOnlyQuery_WhenCalled()
+        public async Task DatabaseCheck_OpensOneNewEncryptedConnectionToTheAppsDatabaseAndRunsOneReadOnlyQuery_WhenCalled()
         {
             var driver = new DatabaseDriverMock();
 
@@ -167,6 +169,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
                 .That(connectionOpened.Password)
                 .IsEqualTo("tezt=password!#%^&*-_+not-real");
             await Assert.That(connectionOpened.Pooling).IsFalse();
+            await Assert.That(connectionOpened.ConnectRetryCount).IsEqualTo(0);
             await Assert
                 .That(connectionOpened.Encrypt)
                 .IsEqualTo(SqlConnectionEncryptOption.Mandatory);

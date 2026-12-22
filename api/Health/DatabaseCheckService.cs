@@ -39,6 +39,10 @@ namespace RepoUniquePascalIdentifier.Health
         // app keeps open.
         private const string PoolingKeyword = "Pooling";
 
+        // The connection string's word for how many times the driver tries again to open a
+        // connection after a refusal it counts as passing.
+        private const string ConnectRetryCountKeyword = "ConnectRetryCount";
+
         // Why the database was not reached when the driver could not read the connection string.
         private const string UnreadableConnectionStringReason =
             "the connection string could not be read";
@@ -143,13 +147,19 @@ namespace RepoUniquePascalIdentifier.Health
 
         // Opens a new connection to the database the connection string names, never one from the
         // app's pool, so a refusal that came after the app's last call (a changed password, a
-        // closed firewall) is found, and runs the query on it.
+        // closed firewall) is found, and runs the query on it. It opens it once: after a refusal
+        // the driver counts as passing (SQL error 4060, a database that does not exist, is one) it
+        // waits 10 seconds by default before it tries again, longer than the check's time limit,
+        // so a second try would only turn the database's own answer into a wait that runs out (on
+        // a local SQL Server, 21 Dec 2026, the line said "did not answer within 5 seconds" with
+        // the second try and "SQL error 4060" without it).
         private async Task RunTheReadOnlyQueryAsync(
             DbConnectionStringBuilder connectionString,
             CancellationToken timeLimit
         )
         {
             connectionString[PoolingKeyword] = false;
+            connectionString[ConnectRetryCountKeyword] = 0;
 
             await using var connection = this.databaseDriver.CreateConnection();
             connection.ConnectionString = connectionString.ConnectionString;
