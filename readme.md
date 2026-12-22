@@ -79,6 +79,7 @@ A production-ready, minimal .NET API template with Docker containerization, heal
 - **Docker:** http://localhost:8890
 - **Swagger:** `/swagger`, on the developer's own computer only
 - **Health Checks:** `/health/live`, `/health/ready`, `/health/startup`
+- **Database Check:** `/health/database`, which Pellerex's switch job asks before it moves the app's traffic to this copy. It runs one read-only query, `SELECT 1`, on the database the connection string names, within 5 seconds, and answers `{"database": "reached"}` (200), `{"database": "not-reached"}` (503) or, with no connection string, `{"database": "none"}` (200). It is not one of the health checks, so a database that is down never restarts the app or takes it out of traffic. The app checks no caller: only that job is meant to ask it, and keeping every other caller out is the job of Pellerex's front door, not the app's.
 
 ## Unit Tests
 
@@ -109,6 +110,7 @@ A production-ready, minimal .NET API template with Docker containerization, heal
 - **Docker**: Multi-stage build with health checks
 - **Swagger**: API documentation at `/swagger`, on the developer's own computer only
 - **Health Checks**: `/health/live`, `/health/ready`, `/health/startup`
+- **Database Check**: `/health/database`, whether the app reaches its database, in one word
 
 ### � Features
 - CORS configuration and response compression

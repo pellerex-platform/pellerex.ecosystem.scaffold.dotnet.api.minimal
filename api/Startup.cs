@@ -8,6 +8,7 @@ using CommonLibrary.Services;
 using CommonLibrary.Utils;
 using FluentValidation.AspNetCore;
 using Microsoft.ApplicationInsights.Extensibility;
+using Microsoft.Data.SqlClient;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -19,9 +20,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.OpenApi.Models;
 using RepoUniquePascalIdentifier.Configuration;
+using RepoUniquePascalIdentifier.Health;
 using Serilog;
 using Serilog.Events;
 using System;
+using System.Data.Common;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -237,6 +240,12 @@ namespace RepoUniquePascalIdentifier
             });
 
             services.AddSingleton<IActionContextAccessor, ActionContextAccessor>();
+
+            // The driver of SQL Server, the database Pellerex sets up for an app: the database
+            // check opens its connection with it. A singleton: the driver keeps one factory for
+            // the process, SqlClientFactory.Instance, which holds no state.
+            services.AddSingleton<DbProviderFactory>(SqlClientFactory.Instance);
+            services.AddTransient<IDatabaseCheckService, DatabaseCheckService>();
         }
 
         public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
@@ -314,6 +323,12 @@ namespace RepoUniquePascalIdentifier
                 // health check service would add an Error line for every Unhealthy answer, which
                 // appsettings.json keeps out (Serilog:MinimumLevel:Override).
                 endpoints.MapHealthTestAddresses();
+
+                // /health/database: whether the app reaches its database, which Pellerex's switch
+                // job asks before it moves the app's traffic here. It is not one of the health
+                // tests above, so a database that is down never restarts the app or takes it out
+                // of traffic. A call to it writes a request line, as other calls do.
+                endpoints.MapDatabaseCheckAddress();
 
                 endpoints.MapControllerRoute(
                 name: "default",
