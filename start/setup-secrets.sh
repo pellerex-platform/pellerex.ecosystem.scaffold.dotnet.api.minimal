@@ -18,7 +18,7 @@ if [ ! -f "$SECRETS_FILE" ]; then
     echo "📝 Creating default secrets.json..."
     cat > "$SECRETS_FILE" << 'EOF'
 {
-  "DbConnectionString": "Server=.;Database=MinimalDev;TTrustServerCertificate=True; Trusted_Connection=False; MultipleActiveResultSets=True; User Id=sa; Password=pa55w0rd!"
+  "DbConnectionString": "Server=.;Database=MinimalDev;TrustServerCertificate=True; Trusted_Connection=False; MultipleActiveResultSets=True; User Id=sa; Password=pa55w0rd!"
 }
 EOF
     echo "✅ Created $SECRETS_FILE"

@@ -90,6 +90,12 @@ namespace RepoUniquePascalIdentifier.UnitTests
         private const string UnreadableConnectionString =
             $"Server=tcp:{ServerAddress};Password={Password};this is not a setting";
 
+        // An app made without a database has no connection string setting at all: Pellerex puts
+        // one in the app's vault only when it makes a database with the app. An empty one counts
+        // the same.
+        private const string NoConnectionString = null;
+        private const string EmptyConnectionString = "";
+
         private static readonly string SecretName = nameof(AppSecrets.DbConnectionString);
 
         // The app's connection string, in the form Pellerex writes it.
@@ -448,13 +454,20 @@ namespace RepoUniquePascalIdentifier.UnitTests
         }
 
         [Test]
-        public async Task DatabaseCheck_AnswersNoneAndAsksNoDatabase_WhenTheAppHasNoConnectionString()
+        [Arguments(NoConnectionString)]
+        [Arguments(EmptyConnectionString)]
+        public async Task DatabaseCheck_AnswersNoneAndAsksNoDatabase_WhenTheAppHasNoConnectionString(
+            string connectionString
+        )
         {
             var driver = new DatabaseDriverMock();
 
             using var factory = new WebApplicationFactory<Program>();
 
-            using var app = WithTheDriver(WithTheConnectionString(factory, string.Empty), driver);
+            using var app = WithTheDriver(
+                WithTheConnectionString(factory, connectionString),
+                driver
+            );
 
             using var client = app.CreateClient();
 
