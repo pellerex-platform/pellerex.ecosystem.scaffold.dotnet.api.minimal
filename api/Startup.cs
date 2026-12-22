@@ -31,7 +31,7 @@ using System.Text.Json.Serialization;
 
 namespace RepoUniquePascalIdentifier
 {
-    public class Startup
+    public partial class Startup
     {
         private const string CorsPolicyName = "CORSPolicy";
 
@@ -51,6 +51,8 @@ namespace RepoUniquePascalIdentifier
             AppSettings appSettings = SetupConfiguration(services);
 
             SetupMonitoring(services, appSettings);
+
+            SetupTraces(services);
 
             // AllowedOrigins is a comma-separated list, empty by default. With no website listed the
             // app registers no CORS handling and sends no origin header, so a browser page on
