@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data.Common;
+using Microsoft.Data.SqlClient;
 
 namespace RepoUniquePascalIdentifier.UnitTests
 {
@@ -59,11 +60,13 @@ namespace RepoUniquePascalIdentifier.UnitTests
         }
 
         /// <summary>
-        /// The provider-neutral reader of a connection string, where SQL Server's driver gives its own.
+        /// SQL Server's own reader of a connection string, so the check reads the string as it
+        /// does with the real driver, other names of a setting included (Database for Initial
+        /// Catalog).
         /// </summary>
         public override DbConnectionStringBuilder CreateConnectionStringBuilder()
         {
-            return new DbConnectionStringBuilder();
+            return new SqlConnectionStringBuilder();
         }
 
         /// <summary>

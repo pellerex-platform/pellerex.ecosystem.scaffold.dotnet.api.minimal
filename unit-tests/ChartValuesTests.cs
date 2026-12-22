@@ -14,9 +14,10 @@ namespace RepoUniquePascalIdentifier.UnitTests
     /// and its deployment template (infrastructure/Helm) and from the Dockerfile: as the image's own
     /// limited user, never root, on a read-only disk with no way to gain more rights, with the vault
     /// mounted where the app reads its secrets, with its sizes declared and no processor limit, with
-    /// no key to the cluster's own API, with its three health addresses checked, and with a wait and
-    /// time enough to finish its calls when a pod leaves. Comment lines and empty lines are left out
-    /// of each block, so only the settings themselves are compared.
+    /// no key to the cluster's own API, with its three health addresses checked and never its
+    /// database check, and with a wait and time enough to finish its calls when a pod leaves.
+    /// Comment lines and empty lines are left out of each block, so only the settings themselves
+    /// are compared.
     /// </summary>
     public class ChartValuesTests
     {
@@ -83,6 +84,9 @@ namespace RepoUniquePascalIdentifier.UnitTests
             """;
 
         private const string StopTimeSetting = "terminationGracePeriodSeconds";
+
+        // The address of the database check, which no file of the chart may name.
+        private const string DatabaseCheckAddress = "/health/database";
 
         [Test]
         [Arguments("production")]
@@ -226,6 +230,26 @@ namespace RepoUniquePascalIdentifier.UnitTests
             await Assert.That(Block(appContainer, "lifecycle")).IsEqualTo(StopWait.ReplaceLineEndings("\n"));
             await Assert.That(drainSetting).IsGreaterThanOrEqualTo(0);
             await Assert.That(appContainer[drainSetting + 1]).IsEqualTo("    value: \"100\"");
+        }
+
+        // Pellerex's switch job asks the database check, never the cluster, so a database that is
+        // down never takes the app out of traffic or restarts it. Every file of the chart is read,
+        // its templates and each environment's values, so a check added anywhere is found.
+        [Test]
+        public async Task Chart_NeverNamesTheDatabaseCheck_InAnyOfItsFiles()
+        {
+            var chartFiles = Directory.GetFiles(
+                Path.Combine(RepositoryFolder(), "infrastructure", "Helm"),
+                "*",
+                SearchOption.AllDirectories
+            );
+
+            var filesNamingIt = chartFiles
+                .Where(file => File.ReadAllText(file).Contains(DatabaseCheckAddress, StringComparison.Ordinal))
+                .Select(Path.GetFileName);
+
+            await Assert.That(chartFiles.Length).IsGreaterThan(0);
+            await Assert.That(string.Join(", ", filesNamingIt)).IsEqualTo(string.Empty);
         }
 
         [Test]

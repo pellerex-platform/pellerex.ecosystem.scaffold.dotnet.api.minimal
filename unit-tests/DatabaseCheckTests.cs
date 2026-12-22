@@ -11,6 +11,7 @@ using Microsoft.ApplicationInsights.DataContracts;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -33,10 +34,11 @@ namespace RepoUniquePascalIdentifier.UnitTests
     /// app reaches its database. The app runs in memory from its own <see cref="Program"/> and
     /// <see cref="Startup"/>, given its connection string as a secret. Most tests hand it a
     /// stand-in for the SQL Server driver, <see cref="DatabaseDriverMock"/>, whose database answers,
-    /// refuses or fails as the test says. The tests of the time limit and of the log line keep the
-    /// real driver and point it at an address on this computer where no database answers: one that
-    /// takes the connection and never replies, one where nothing listens, and a connection string
-    /// the driver cannot read.
+    /// refuses or fails as the test says, and which reads the connection string with SQL Server's
+    /// own reader. The tests of the time limit and of the log line keep the real driver and point
+    /// it at an address on this computer where no database answers: one that takes the connection
+    /// and never replies, one where nothing listens, and a connection string the driver cannot
+    /// read. No answer and no log line names the server, the database, the user or the password.
     /// </summary>
     public class DatabaseCheckTests
     {
@@ -45,10 +47,12 @@ namespace RepoUniquePascalIdentifier.UnitTests
         private const string LiveRoute = "health/live";
         private const string ReadyRoute = "health/ready";
 
-        // The parts of the app's connection string that no answer and no log line may hold.
+        // The parts of the app's connection string that no answer and no log line may hold. The
+        // password holds the signs Pellerex's own passwords may hold, an equals sign among them.
         private const string ServerName = "tezt-database.invalid";
         private const string DatabaseName = "tezt-orders";
-        private const string Password = "tezt-password-not-real";
+        private const string UserName = "tezt-user";
+        private const string Password = "tezt=password!#%^&*-_+not-real";
 
         // The server the app's connection string names, with SQL Server's own port.
         private const string ServerAddress = $"{ServerName},1433";
@@ -91,10 +95,15 @@ namespace RepoUniquePascalIdentifier.UnitTests
         // The app's connection string, in the form Pellerex writes it.
         private static readonly string TheAppsConnectionString = AConnectionStringTo(ServerAddress);
 
-        // A refusal that names the server, the database and the connection string, as a driver's
-        // text may.
+        // The app's connection string with its parts named by their other names, as the template's
+        // own local set-up writes them (start/setup-secrets.sh).
+        private static readonly string TheAppsConnectionStringInOtherWords =
+            $"Data Source=tcp:{ServerAddress};Database={DatabaseName};User Id={UserName};Password={Password};Encrypt=True;";
+
+        // A refusal that names the server, the database, the user and the connection string, as
+        // SQL Server's own texts may.
         private static readonly string RefusalThatNamesTheDatabase =
-            $"Login failed on server {ServerName}, database {DatabaseName}, for {TheAppsConnectionString}";
+            $"Login failed for user {UserName} on server {ServerName}, database {DatabaseName}, for {TheAppsConnectionString}";
 
         private static readonly string SourceOfTheChecksLines =
             typeof(DatabaseCheckService).FullName;
@@ -125,10 +134,11 @@ namespace RepoUniquePascalIdentifier.UnitTests
         }
 
         // The check opens a connection of its own, never one the app's pool already holds, so a
-        // password changed since the app's last call is found, and it runs one query that reads no
-        // table and saves nothing.
+        // password changed since the app's last call is found. The connection stays encrypted with
+        // the server's certificate checked, the password reaches the driver whole, and the check
+        // runs one query that reads no table and saves nothing.
         [Test]
-        public async Task DatabaseCheck_OpensANewConnectionToTheAppsDatabaseAndRunsOneReadOnlyQuery_WhenCalled()
+        public async Task DatabaseCheck_OpensANewEncryptedConnectionToTheAppsDatabaseAndRunsOneReadOnlyQuery_WhenCalled()
         {
             var driver = new DatabaseDriverMock();
 
@@ -143,35 +153,91 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
             using var reply = await client.GetAsync(DatabaseCheckRoute);
 
-            var connectionOpened = new DbConnectionStringBuilder
-            {
-                ConnectionString = driver.ConnectionStringsAsked.Single(),
-            };
+            var connectionOpened = new SqlConnectionStringBuilder(
+                driver.ConnectionStringsAsked.Single()
+            );
 
             await Assert.That(driver.ConnectionStringsAsked.Count).IsEqualTo(1);
             await Assert
-                .That(connectionOpened["Server"])
+                .That(connectionOpened.DataSource)
                 .IsEqualTo("tcp:tezt-database.invalid,1433");
-            await Assert.That(connectionOpened["Initial Catalog"]).IsEqualTo("tezt-orders");
-            await Assert.That(connectionOpened["Password"]).IsEqualTo("tezt-password-not-real");
-            await Assert.That(connectionOpened["Pooling"]).IsEqualTo("False");
+            await Assert.That(connectionOpened.InitialCatalog).IsEqualTo("tezt-orders");
+            await Assert.That(connectionOpened.UserID).IsEqualTo("tezt-user");
+            await Assert
+                .That(connectionOpened.Password)
+                .IsEqualTo("tezt=password!#%^&*-_+not-real");
+            await Assert.That(connectionOpened.Pooling).IsFalse();
+            await Assert
+                .That(connectionOpened.Encrypt)
+                .IsEqualTo(SqlConnectionEncryptOption.Mandatory);
+            await Assert.That(connectionOpened.TrustServerCertificate).IsFalse();
             await Assert.That(string.Join(", ", driver.QueriesRun)).IsEqualTo("SELECT 1");
         }
 
-        // The database's refusal names the server, the database and the connection string, as a
-        // driver's text may; the answer holds none of it.
+        // The template's own local set-up names the server, the database and the user by their
+        // other names (Data Source, Database, User Id), which the driver reads as the same parts.
         [Test]
-        public async Task DatabaseCheck_AnswersNotReachedAndNothingMore_WhenTheDatabaseRefusesTheConnection()
+        public async Task DatabaseCheck_SignsInAndAnswersReached_WhenTheConnectionStringNamesItsPartsByTheirOtherNames()
         {
-            var driver = new DatabaseDriverMock(
-                refusalOfTheConnection: new DatabaseRefusalMock(RefusalThatNamesTheDatabase)
-            );
+            var driver = new DatabaseDriverMock();
 
             using var factory = new WebApplicationFactory<Program>();
 
             using var app = WithTheDriver(
-                WithTheConnectionString(factory, TheAppsConnectionString),
+                WithTheConnectionString(factory, TheAppsConnectionStringInOtherWords),
                 driver
+            );
+
+            using var client = app.CreateClient();
+
+            using var reply = await client.GetAsync(DatabaseCheckRoute);
+
+            await Assert.That(reply.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert
+                .That(await reply.Content.ReadAsStringAsync())
+                .IsEqualTo("{\"database\":\"reached\"}");
+            await Assert.That(driver.ConnectionStringsAsked.Count).IsEqualTo(1);
+        }
+
+        // Without its database the driver would sign in to the login's default database, and
+        // without the others it could not sign in: the check asks nothing and says which part the
+        // string leaves out, by its name, never a value.
+        [Test]
+        [Arguments(
+            "Server",
+            "Warning: Database check: the database was not reached (the connection string names no Server)"
+        )]
+        [Arguments(
+            "Initial Catalog",
+            "Warning: Database check: the database was not reached (the connection string names no Initial Catalog)"
+        )]
+        [Arguments(
+            "User ID",
+            "Warning: Database check: the database was not reached (the connection string names no User ID)"
+        )]
+        [Arguments(
+            "Password",
+            "Warning: Database check: the database was not reached (the connection string names no Password)"
+        )]
+        public async Task DatabaseCheck_AnswersNotReachedWithoutSigningIn_WhenTheConnectionStringLeavesOutAPartItSignsInWith(
+            string partLeftOut,
+            string expectedLine
+        )
+        {
+            var driver = new DatabaseDriverMock();
+
+            var lines = new LogSinkMock();
+
+            using var log = TheTemplatesLogWritingTo(lines);
+
+            using var factory = new WebApplicationFactory<Program>();
+
+            using var app = WithTheLog(
+                WithTheDriver(
+                    WithTheConnectionString(factory, TheAppsConnectionStringWithout(partLeftOut)),
+                    driver
+                ),
+                log
             );
 
             using var client = app.CreateClient();
@@ -182,6 +248,44 @@ namespace RepoUniquePascalIdentifier.UnitTests
             await Assert
                 .That(await reply.Content.ReadAsStringAsync())
                 .IsEqualTo("{\"database\":\"not-reached\"}");
+            await Assert.That(driver.ConnectionStringsAsked.Count).IsEqualTo(0);
+            await Assert.That(string.Join(" | ", TheChecksLines(lines))).IsEqualTo(expectedLine);
+        }
+
+        // The database's refusal names the server, the database, the user and the connection
+        // string, as SQL Server's own texts may: the answer holds none of it, and the line gives
+        // only the kind of failure, never the driver's text.
+        [Test]
+        public async Task DatabaseCheck_AnswersNotReachedAndNamesNoPartOfTheDatabase_WhenTheDatabaseRefusesTheSignIn()
+        {
+            var driver = new DatabaseDriverMock(
+                refusalOfTheConnection: new DatabaseRefusalMock(RefusalThatNamesTheDatabase)
+            );
+
+            var lines = new LogSinkMock();
+
+            using var log = TheTemplatesLogWritingTo(lines);
+
+            using var factory = new WebApplicationFactory<Program>();
+
+            using var app = WithTheLog(
+                WithTheDriver(WithTheConnectionString(factory, TheAppsConnectionString), driver),
+                log
+            );
+
+            using var client = app.CreateClient();
+
+            using var reply = await client.GetAsync(DatabaseCheckRoute);
+
+            await Assert.That(reply.StatusCode).IsEqualTo(HttpStatusCode.ServiceUnavailable);
+            await Assert
+                .That(await reply.Content.ReadAsStringAsync())
+                .IsEqualTo("{\"database\":\"not-reached\"}");
+            await Assert
+                .That(string.Join(" | ", TheChecksLines(lines)))
+                .IsEqualTo(
+                    "Warning: Database check: the database was not reached (DatabaseRefusalMock)"
+                );
         }
 
         [Test]
@@ -266,12 +370,15 @@ namespace RepoUniquePascalIdentifier.UnitTests
         }
 
         // SQL Server's real driver finds nothing at the address and gives up on its own, so the
-        // line holds the driver's own text, which says why.
+        // line gives SQL Server's error number, and none of the driver's text, which names the
+        // server.
         [Test]
-        public async Task DatabaseCheck_WritesOneWarningThatHoldsNoPasswordOrConnectionString_WhenNothingAnswersAtTheDatabasesAddress()
+        public async Task DatabaseCheck_WritesOneWarningWithTheSqlErrorNumberAndNoPartOfTheDatabase_WhenNothingAnswersAtTheDatabasesAddress()
         {
+            var addressWhereNothingListens = AnAddressWhereNothingListens();
+
             var connectionString = AConnectionStringTo(
-                AnAddressWhereNothingListens(),
+                addressWhereNothingListens,
                 ShortestConnectionTimeLimitSeconds
             );
 
@@ -296,11 +403,12 @@ namespace RepoUniquePascalIdentifier.UnitTests
             await Assert.That(checksLines.Count).IsEqualTo(1);
             await Assert
                 .That(checksLines.Single())
-                .StartsWith(
-                    "Warning: Database check: the database was not reached Microsoft.Data.SqlClient.SqlException"
-                );
+                .StartsWith("Warning: Database check: the database was not reached (SQL error ");
+            await Assert.That(checksLines.Single()).EndsWith(")");
+            await Assert.That(checksLines.Single()).DoesNotContain(addressWhereNothingListens);
+            await Assert.That(checksLines.Single()).DoesNotContain(DatabaseName);
+            await Assert.That(checksLines.Single()).DoesNotContain(UserName);
             await Assert.That(checksLines.Single()).DoesNotContain(Password);
-            await Assert.That(checksLines.Single()).DoesNotContain(connectionString);
         }
 
         // The driver cannot read the connection string, which holds the password: the answer and
@@ -329,13 +437,11 @@ namespace RepoUniquePascalIdentifier.UnitTests
             await Assert
                 .That(await reply.Content.ReadAsStringAsync())
                 .IsEqualTo("{\"database\":\"not-reached\"}");
-            await Assert.That(checksLines.Count).IsEqualTo(1);
             await Assert
-                .That(checksLines.Single())
-                .StartsWith(
-                    "Warning: Database check: the database was not reached System.ArgumentException"
+                .That(string.Join(" | ", checksLines))
+                .IsEqualTo(
+                    "Warning: Database check: the database was not reached (the connection string could not be read)"
                 );
-            await Assert.That(checksLines.Single()).DoesNotContain(Password);
         }
 
         [Test]
@@ -477,7 +583,20 @@ namespace RepoUniquePascalIdentifier.UnitTests
             int connectionTimeLimitSeconds = PellerexConnectionTimeLimitSeconds
         )
         {
-            return $"Server=tcp:{server};Initial Catalog={DatabaseName};Persist Security Info=False;User ID=tezt-user;Password={Password};MultipleActiveResultSets=True;Encrypt=True;TrustServerCertificate=False;Connection Timeout={connectionTimeLimitSeconds};";
+            return $"Server=tcp:{server};Initial Catalog={DatabaseName};Persist Security Info=False;User ID={UserName};Password={Password};MultipleActiveResultSets=True;Encrypt=True;TrustServerCertificate=False;Connection Timeout={connectionTimeLimitSeconds};";
+        }
+
+        // The app's connection string without the given part.
+        private static string TheAppsConnectionStringWithout(string part)
+        {
+            var connectionString = new DbConnectionStringBuilder
+            {
+                ConnectionString = TheAppsConnectionString,
+            };
+
+            connectionString.Remove(part);
+
+            return connectionString.ConnectionString;
         }
 
         // The address of the given listener, in the connection string's form.
@@ -560,7 +679,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
         }
 
         // Each line the database check wrote, as its level, its text and, when it has one, the
-        // exception it carries.
+        // exception it carries, so an exception with the driver's text attached would show.
         private static IReadOnlyList<string> TheChecksLines(LogSinkMock lines)
         {
             return lines

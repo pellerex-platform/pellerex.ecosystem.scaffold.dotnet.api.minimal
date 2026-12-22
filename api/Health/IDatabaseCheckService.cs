@@ -18,9 +18,11 @@ namespace RepoUniquePascalIdentifier.Health
         /// Asks the database once and answers in one of the words of
         /// <see cref="DatabaseCheckResponseViewModel"/>: <see cref="DatabaseCheckResponseViewModel.Reached"/>
         /// when the query answers in time; <see cref="DatabaseCheckResponseViewModel.NotReached"/>
-        /// when it fails or runs out of time, with one Warning line in the app's log saying why,
-        /// which never holds the connection string; and <see cref="DatabaseCheckResponseViewModel.None"/>,
-        /// without asking anything, when the app has no connection string.
+        /// when it fails or runs out of time, or, without signing in, when the connection string
+        /// names no server, database, user or password, with one Warning line in the app's log
+        /// saying why, which names none of those and holds no connection string; and
+        /// <see cref="DatabaseCheckResponseViewModel.None"/>, without asking anything, when the
+        /// app has no connection string.
         /// </summary>
         Task<string> CheckDatabaseAsync();
     }
