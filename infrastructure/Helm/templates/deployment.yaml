@@ -89,6 +89,12 @@ spec:
             # for it after the wait.
             - name: DOTNET_SHUTDOWNTIMEOUTSECONDS
               value: "100"
+            {{- with .Values.nodeCollectorEndpoint }}
+            # The shard's node collector, where the app sends its traces (api/Startup.Traces.cs).
+            # Written only when nodeCollectorEndpoint is set, so an empty value leaves it out.
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
             {{ range $k, $v := .Values.env }}
             - name: {{ $v.name | quote }}
               value: {{ $v.value | quote }}

@@ -35,9 +35,11 @@ namespace RepoUniquePascalIdentifier.Configuration
     {
         /// <summary>
         /// The app's name: its repository's normalised name, filled in from the token when the app
-        /// is made, as the Go template's serviceName and the Java template's role name are.
+        /// is made, as the Go template's serviceName and the Java template's role name are. The
+        /// spans the app sends to its shard's node collector carry it as their service name
+        /// (<see cref="Startup"/>, in Startup.Traces.cs).
         /// </summary>
-        private const string ServiceName = "RepoUniqueNormalisedIdentifier";
+        public const string ServiceName = "RepoUniqueNormalisedIdentifier";
 
         /// <summary>
         /// Sets the cloud role name of a record that has none to the app's name. The library may

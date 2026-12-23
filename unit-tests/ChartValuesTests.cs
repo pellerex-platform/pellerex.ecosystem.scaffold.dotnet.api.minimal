@@ -88,6 +88,9 @@ namespace RepoUniquePascalIdentifier.UnitTests
         // The address of the database check, which no file of the chart may name.
         private const string DatabaseCheckAddress = "/health/database";
 
+        // The value of the node collector's address in each environment's values file.
+        private const string NodeCollectorValue = "nodeCollectorEndpoint";
+
         [Test]
         [Arguments("production")]
         [Arguments("staging")]
@@ -250,6 +253,40 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
             await Assert.That(chartFiles.Length).IsGreaterThan(0);
             await Assert.That(string.Join(", ", filesNamingIt)).IsEqualTo(string.Empty);
+        }
+
+        // The node collector's address is empty in every environment today, so the pod gets no
+        // address and the app sends no OTLP. The address that turns it on for an AWS shard comes
+        // with the templates' AWS values.
+        [Test]
+        [Arguments("production")]
+        [Arguments("staging")]
+        [Arguments("qualityassurance")]
+        public async Task NodeCollectorAddress_IsEmptySoTheAppSendsNoTraces_WhenDeployed(string environment)
+        {
+            var values = ReadValuesFile(environment);
+
+            await Assert.That(values.Count(line => line == $"{NodeCollectorValue}: \"\"")).IsEqualTo(1);
+        }
+
+        // The deployment writes the address into the pod from that one value, under the name the app
+        // reads, and only when the value is set: an empty value leaves the setting out of the pod.
+        [Test]
+        public async Task Pod_GetsTheNodeCollectorAddressOnlyWhenTheShardNamesOne_WhenDeployed()
+        {
+            var appContainer = ReadAppContainer();
+
+            var condition = Array.IndexOf(appContainer, $"  {{{{- with .Values.{NodeCollectorValue} }}}}");
+
+            var conditionEnd = Array.FindIndex(appContainer, Math.Max(condition, 0), line => line == "  {{- end }}");
+
+            var setting = Array.IndexOf(appContainer, $"  - name: {Startup.NodeCollectorEndpointSetting}");
+
+            await Assert.That(condition).IsGreaterThanOrEqualTo(0);
+            await Assert.That(setting).IsGreaterThan(condition);
+            await Assert.That(setting).IsLessThan(conditionEnd);
+            await Assert.That(appContainer[setting + 1]).IsEqualTo("    value: {{ . | quote }}");
+            await Assert.That(appContainer.Count(line => line.Contains(Startup.NodeCollectorEndpointSetting, StringComparison.Ordinal))).IsEqualTo(1);
         }
 
         [Test]
