@@ -273,6 +273,8 @@ namespace RepoUniquePascalIdentifier
             //Below order matters
             app.UseRouting();
 
+            NameRequestsForTheNodeCollector(app);
+
             // Every reply, health and error replies included, tells browsers and proxies to keep
             // no copy: a reply can carry the data of a signed-in tenant, organisation or person.
             // It comes before the website list, whose CORS handling answers a browser's preflight

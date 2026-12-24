@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Text;
 using System.Threading.Tasks;
 using CommonLibrary.Extensions;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -26,7 +27,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
     /// The app sends its traces to the node collector of the shard it runs on when the shard names
     /// one in OTEL_EXPORTER_OTLP_ENDPOINT, as <see cref="Startup"/> promises (Startup.Traces), and
     /// sends no OTLP at all when it names none. The node collector is stood in for by
-    /// <see cref="TraceCollectorMock"/>, which takes the spans over gRPC on a port of this computer.
+    /// <see cref="NodeCollectorMock"/>, which takes the spans over gRPC on a port of this computer.
     /// The recorders listen to every app in the process, so each test reads the spans of the trace
     /// its own call started, and these tests run one at a time with the tests that record the
     /// app's Application Insights records.
@@ -61,8 +62,12 @@ namespace RepoUniquePascalIdentifier.UnitTests
         private const string WaitBetweenBatchesSetting = "OTEL_BSP_SCHEDULE_DELAY";
         private const string ShortWaitBetweenBatches = "100";
 
+        // How many calls fail one after the other in the test of a burst: as many as the library
+        // would send in one call by itself.
+        private const int CallsInABurst = 512;
+
         // A collector address without its scheme, as a shard might name it by mistake.
-        private const string AddressWithoutItsScheme = "otel-collector.monitoring:4317";
+        private const string AddressWithoutItsScheme = "customer-apps-collector.monitoring:4317";
 
         // How many calls the app answers while the collector holds the exporter's call, and the
         // longest they may take together: far less than the ten seconds the exporter waits for the
@@ -128,7 +133,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
         [Test]
         public async Task RequestAndCallSpans_ReachTheNodeCollectorOverGrpcWithTheAppsNameAndEnvironment_WhenTheShardNamesOne()
         {
-            await using var collector = await TraceCollectorMock.StartAsync();
+            await using var collector = await NodeCollectorMock.StartAsync();
 
             using var factory = new WebApplicationFactory<Program>();
 
@@ -173,7 +178,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
         [Test]
         public async Task Spans_HoldNoQueryTextOfAnAddressOrOfADatabaseQuery_WhenTheAppIsCalledWithAQueryAndMakesCalls()
         {
-            await using var collector = await TraceCollectorMock.StartAsync();
+            await using var collector = await NodeCollectorMock.StartAsync();
 
             using var factory = new WebApplicationFactory<Program>();
 
@@ -211,7 +216,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
         [Test]
         public async Task CallToAHealthAddress_SendsNoSpan_WhenTheShardNamesANodeCollector()
         {
-            await using var collector = await TraceCollectorMock.StartAsync();
+            await using var collector = await NodeCollectorMock.StartAsync();
 
             using var factory = new WebApplicationFactory<Program>();
 
@@ -240,7 +245,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
         [Test]
         public async Task Calls_AreAnsweredWithoutWaitingForTheExporter_WhenTheNodeCollectorNeverAnswers()
         {
-            await using var collector = await TraceCollectorMock.StartAsync(neverAnswers: true);
+            await using var collector = await NodeCollectorMock.StartAsync(neverAnswers: true);
 
             using var factory = new WebApplicationFactory<Program>();
 
@@ -297,11 +302,107 @@ namespace RepoUniquePascalIdentifier.UnitTests
             await Assert.That(timer.Elapsed).IsLessThan(LongestTimeForTheCalls);
         }
 
+        // On Azure the log store itself names every record by its request. On AWS the app does, by
+        // its route and never by the address called, which can hold an id or a person's details.
+        [Test]
+        [Arguments(SampleRoute, "GET /v1/hello")]
+        [Arguments(SampleRoute + GatewayQuery, "GET /v1/hello")]
+        [Arguments(OutgoingCallsRouteMock.RouteWithAnId, "GET /v1/orders/{id}")]
+        [Arguments("v1/orders/not-a-number", "GET")]
+        [Arguments("v9/hello", "GET")]
+        [Arguments("no/such/route", "GET")]
+        public async Task RequestSpan_IsNamedByItsRouteAndNeverByItsAddress_WhenTheShardNamesANodeCollector(string address, string expectedName)
+        {
+            await using var collector = await NodeCollectorMock.StartAsync();
+
+            using var factory = new WebApplicationFactory<Program>();
+
+            using var app = OutgoingCallsRouteMock.AddTo(WithNodeCollector(factory, collector.Address.ToString()));
+
+            using var client = app.CreateClient();
+
+            var traceId = ActivityTraceId.CreateRandom();
+
+            using var reply = await client.SendAsync(ACallInTrace(traceId, address));
+
+            var requestSpan = await collector.WaitForSpanAsync(span => IsOfTrace(span, traceId) && span.Kind == ActivityKind.Server);
+
+            await Assert.That(requestSpan).IsNotNull();
+            await Assert.That(requestSpan.Attributes[RequestOperationName.Attribute]).IsEqualTo(expectedName);
+        }
+
+        [Test]
+        public async Task CallSpans_CarryTheNameOfTheRequestTheyAreMadeFor_WhenItsAddressHoldsAnId()
+        {
+            await using var collector = await NodeCollectorMock.StartAsync();
+
+            using var factory = new WebApplicationFactory<Program>();
+
+            using var app = OutgoingCallsRouteMock.AddTo(WithNodeCollector(factory, collector.Address.ToString()));
+
+            using var client = app.CreateClient();
+
+            var traceId = ActivityTraceId.CreateRandom();
+
+            using var reply = await client.SendAsync(ACallInTrace(traceId, OutgoingCallsRouteMock.RouteWithAnId));
+
+            var serviceCallSpan = await collector.WaitForSpanAsync(span => IsOfTrace(span, traceId) && span.Attributes.ContainsKey(CalledAddressAttribute));
+
+            var databaseCallSpan = await collector.WaitForSpanAsync(span => IsOfTrace(span, traceId) && span.Attributes.ContainsKey(DatabaseSystemAttribute));
+
+            await Assert.That(serviceCallSpan).IsNotNull();
+            await Assert.That(databaseCallSpan).IsNotNull();
+            await Assert.That(serviceCallSpan.Attributes[RequestOperationName.Attribute]).IsEqualTo("GET /v1/orders/{id}");
+            await Assert.That(databaseCallSpan.Attributes[RequestOperationName.Attribute]).IsEqualTo("GET /v1/orders/{id}");
+        }
+
+        // The node collector refuses a call over 4 MB whole. 512 spans, which the library sends in
+        // one call by itself, each with a stack this long, would be about 20 MB.
+        [Test]
+        public async Task EverySpan_ArrivesWithItsLongValuesCut_WhenABurstOfCallsFailsWithLongStacks()
+        {
+            await using var collector = await NodeCollectorMock.StartAsync();
+
+            using var factory = new WebApplicationFactory<Program>();
+
+            using var app = FailingRouteMock.AddTo(WithNodeCollector(factory, collector.Address.ToString()));
+
+            using var client = app.CreateClient();
+
+            var traceIds = Enumerable.Range(0, CallsInABurst).Select(_ => ActivityTraceId.CreateRandom()).ToArray();
+
+            foreach (var traceId in traceIds)
+            {
+                using var reply = await client.SendAsync(ACallInTrace(traceId, FailingRouteMock.RouteWithALongStack));
+            }
+
+            // What the app still holds is sent as it stops, so every span has been sent after this.
+            await app.DisposeAsync();
+
+            var spans = collector.SpansReceived.Where(span => span.Attributes.ContainsKey(FailingRouteMock.LongAttribute)).ToArray();
+
+            var tracesReceived = spans.Select(span => span.TraceId).ToHashSet();
+
+            await Assert.That(collector.ExportsRefused).IsEqualTo(0);
+            await Assert.That(traceIds.Count(traceId => tracesReceived.Contains(traceId.ToHexString()))).IsEqualTo(CallsInABurst);
+            await Assert.That(collector.RecordsInEachCall.Max()).IsLessThanOrEqualTo(50);
+
+            var stack = spans[0].Events.Single()["exception.stacktrace"];
+
+            await Assert.That(Encoding.UTF8.GetByteCount(stack)).IsEqualTo(32_768);
+            await Assert.That(stack.StartsWith(typeof(LongStackExceptionMock).FullName, StringComparison.Ordinal)).IsTrue();
+            await Assert.That(stack.EndsWith("[cut]", StringComparison.Ordinal)).IsTrue();
+            await Assert.That(spans[0].Events.Single()["exception.type"]).IsEqualTo(typeof(LongStackExceptionMock).FullName);
+            await Assert.That(Encoding.UTF8.GetByteCount(spans[0].Events.Single()["exception.message"])).IsEqualTo(4_096);
+            await Assert.That(Encoding.UTF8.GetByteCount(spans[0].Attributes[FailingRouteMock.LongAttribute])).IsEqualTo(4_096);
+            await Assert.That(Encoding.UTF8.GetByteCount(spans[0].ErrorText)).IsEqualTo(4_096);
+        }
+
         /// <summary>
         /// The app the given factory starts, with the shard naming the given node collector address,
         /// and the exporter sending a batch every tenth of a second.
         /// </summary>
-        private static WebApplicationFactory<Program> WithNodeCollector(WebApplicationFactory<Program> factory, string address)
+        public static WebApplicationFactory<Program> WithNodeCollector(WebApplicationFactory<Program> factory, string address)
         {
             return factory.WithWebHostBuilder(builder =>
                 builder
@@ -310,9 +411,11 @@ namespace RepoUniquePascalIdentifier.UnitTests
             );
         }
 
-        // A call to the given address in the given trace, as a caller that sends the W3C trace
-        // header makes it, so the test reads the spans of its own call and of no other.
-        private static HttpRequestMessage ACallInTrace(ActivityTraceId traceId, string address)
+        /// <summary>
+        /// A call to the given address in the given trace, as a caller that sends the W3C trace
+        /// header makes it, so the test reads the records of its own call and of no other.
+        /// </summary>
+        public static HttpRequestMessage ACallInTrace(ActivityTraceId traceId, string address)
         {
             var call = new HttpRequestMessage(HttpMethod.Get, address);
 

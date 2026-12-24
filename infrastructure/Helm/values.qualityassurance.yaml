@@ -18,8 +18,9 @@ global:
     Runtime__IpAddress: status.podIP
 
 # The address of the node collector of the shard the app runs on, where the app sends its traces
-# over OTLP gRPC (on AWS, http://otel-collector.monitoring:4317). Empty, the pod gets no
-# OTEL_EXPORTER_OTLP_ENDPOINT and the app sends no OTLP (api/Startup.Traces.cs).
+# and its log lines over OTLP gRPC (on AWS, http://customer-apps-collector.monitoring:4317, with
+# the http:// in front). Empty, the pod gets no OTEL_EXPORTER_OTLP_ENDPOINT and the app sends no
+# OTLP (api/Startup.Traces.cs).
 nodeCollectorEndpoint: ""
 
 secretProviderClass:

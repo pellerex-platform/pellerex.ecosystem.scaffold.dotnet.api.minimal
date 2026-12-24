@@ -127,6 +127,7 @@ A production-ready, minimal .NET API template with Docker containerization, heal
 - **Serilog** - Structured logging
 - **Application Insights** - Cloud monitoring integration
 - **Request Tracing** - Automatic HTTP request logging
+- **Collector** - On AWS, traces and log lines go to the collector named in `nodeCollectorEndpoint` (`infrastructure/Helm`); empty, none are sent
 
 ## About Pellerex.com
 
