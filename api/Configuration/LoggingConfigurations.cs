@@ -13,14 +13,14 @@ namespace RepoUniquePascalIdentifier.Configuration
         private const string InstrumentationKeyPart = "InstrumentationKey=";
 
         /// <summary>
-        /// Builds the logger from the settings of the environment this API runs in. In Production,
-        /// Staging and QualityAssurance its log messages and exceptions also go to that
-        /// environment's log store, the one its requests go to.
+        /// Builds the logger from the settings of the environment this API runs in
+        /// (<see cref="Startup.BuildConfiguration"/>). In Production, Staging and QualityAssurance
+        /// its log messages and exceptions also go to that environment's log store, the one its
+        /// requests go to. When the shard names a node collector, as on AWS, they go there too, as
+        /// the app's traces do (<see cref="NodeCollectorLogSink"/>).
         /// </summary>
-        public static ILogger GetLogger()
+        public static ILogger GetLogger(IConfiguration configuration)
         {
-            var configuration = Startup.BuildConfiguration();
-
             var loggerConfiguration = new LoggerConfiguration()
                 .ReadFrom.Configuration(configuration);
 
@@ -37,9 +37,16 @@ namespace RepoUniquePascalIdentifier.Configuration
                 loggerConfiguration.WriteTo.ApplicationInsights(BuildLogStoreTelemetryConfiguration(connectionString), TelemetryConverter.Traces);
             }
 
+            var nodeCollector = Startup.ReadNodeCollectorEndpoint(configuration);
+
+            if (nodeCollector.IsFull())
+            {
+                loggerConfiguration.WriteTo.Sink(new NodeCollectorLogSink(nodeCollector));
+            }
+
             Log.Logger = loggerConfiguration.CreateLogger();
 
-            if (hosted && !hasLogStore)
+            if (hosted && !hasLogStore && nodeCollector.IsEmpty())
             {
                 Log.Warning("This environment has no log store set (Monitoring:AzureApplicationConnectionString). Log messages stay on the console and in the log files.");
             }

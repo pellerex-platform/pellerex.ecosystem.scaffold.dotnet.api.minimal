@@ -60,10 +60,11 @@
     <PackageReference Include="Microsoft.Extensions.Caching.SqlServer" Version="10.0.16" />
     <PackageReference Include="Microsoft.Extensions.ML" Version="3.0.1" />
     <PackageReference Include="morelinq" Version="4.3.0" />
-    <!-- The traces the app sends to its shard's node collector, when the shard names one
-         (api/Startup.Traces.cs): the host's OpenTelemetry setup, the OTLP exporter (gRPC), and
-         the recorders of incoming requests, outgoing HttpClient calls and SqlClient calls. The
-         same version as the platform's own services take. -->
+    <!-- The traces and log lines the app sends to its shard's node collector, when the shard names
+         one (api/Startup.Traces.cs, api/Configuration/NodeCollectorLogSink.cs): the host's
+         OpenTelemetry setup, the OTLP exporter (gRPC) of both, and the recorders of incoming
+         requests, outgoing HttpClient calls and SqlClient calls. The same version as the platform's
+         own services take. -->
     <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.18.0" />
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.18.0" />
     <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.18.0" />

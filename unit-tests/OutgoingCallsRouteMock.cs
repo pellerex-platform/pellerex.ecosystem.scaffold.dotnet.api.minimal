@@ -6,13 +6,16 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace RepoUniquePascalIdentifier.UnitTests
 {
     /// <summary>
-    /// A stand-in route that calls another service and the app's database, added only to the apps
-    /// <see cref="NodeCollectorTraceTests"/> starts, so the spans of the calls an app makes while
-    /// it answers a request can be read. Both calls go to addresses with a query or a query text,
+    /// A stand-in route that calls another service and the app's database, and writes log lines,
+    /// added only to the apps <see cref="NodeCollectorTraceTests"/> and
+    /// <see cref="NodeCollectorLineTests"/> start, so the spans of the calls an app makes while it
+    /// answers a request, and its lines, can be read. It answers at two addresses, one of them with
+    /// an id in it. Both calls go to addresses with a query or a query text,
     /// and both fail at once without leaving the computer: nothing listens on the port the service
     /// call goes to, and the database command is run on a connection that was never opened. The
     /// recorders record each call all the same. The template has no route that calls out. The
@@ -23,6 +26,22 @@ namespace RepoUniquePascalIdentifier.UnitTests
     public class OutgoingCallsRouteMock : ControllerBase
     {
         public const string Route = "v1/calls";
+
+        /// <summary>
+        /// The route's other address, with an id in it.
+        /// </summary>
+        public const string RouteWithAnId = "v1/orders/42";
+
+        /// <summary>
+        /// The text of the line the route writes when it is called, at information level.
+        /// </summary>
+        public const string LineText = "Reading order 42.";
+
+        /// <summary>
+        /// The text of the line the route writes with the exception of the service call that
+        /// failed, at error level.
+        /// </summary>
+        public const string ErrorLineText = "The service of order 42 did not answer.";
 
         /// <summary>
         /// The address of the service the route calls, with a query.
@@ -37,11 +56,15 @@ namespace RepoUniquePascalIdentifier.UnitTests
         // A database on this computer, on a port nobody listens on; the connection is never opened.
         private const string ConnectionString = "Server=127.0.0.1,9;Database=Orders;Encrypt=False";
 
-        private readonly IHttpClientFactory httpClientFactory;
+        private const int DefaultOrderId = 42;
 
-        public OutgoingCallsRouteMock(IHttpClientFactory httpClientFactory)
+        private readonly IHttpClientFactory httpClientFactory;
+        private readonly ILogger<OutgoingCallsRouteMock> logger;
+
+        public OutgoingCallsRouteMock(IHttpClientFactory httpClientFactory, ILogger<OutgoingCallsRouteMock> logger)
         {
             this.httpClientFactory = httpClientFactory;
+            this.logger = logger;
         }
 
         /// <summary>
@@ -57,20 +80,45 @@ namespace RepoUniquePascalIdentifier.UnitTests
         }
 
         [HttpGet("calls")]
+        [HttpGet("orders/{id:int}")]
         [MapToApiVersion("1.0")]
-        public async Task<IActionResult> Call()
+        public async Task<IActionResult> Call(int id = DefaultOrderId)
         {
+            this.logger.LogDebug("Order {OrderId} is about to be read.", id);
+
+            this.logger.LogInformation("Reading order {OrderId}.", id);
+
+            using var client = this.httpClientFactory.CreateClient();
+
             try
             {
-                using var client = this.httpClientFactory.CreateClient();
-
-                using var reply = await client.GetAsync(CalledAddressWithQueryText);
+                await CallAServiceAsync(client);
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException error)
             {
-                // Nothing listens there: the call fails at once, and is recorded all the same.
+                this.logger.LogError(error, "The service of order {OrderId} did not answer.", id);
             }
 
+            await CallADatabaseAsync();
+
+            return Ok();
+        }
+
+        /// <summary>
+        /// Calls the service, where nothing listens: the call fails at once, and is recorded all
+        /// the same.
+        /// </summary>
+        public static async Task CallAServiceAsync(HttpClient client)
+        {
+            using var reply = await client.GetAsync(CalledAddressWithQueryText);
+        }
+
+        /// <summary>
+        /// Sends the query to the database, on a connection that was never opened: the command
+        /// fails at once, and is recorded all the same.
+        /// </summary>
+        public static async Task CallADatabaseAsync()
+        {
             try
             {
                 await using var connection = new SqlConnection(ConnectionString);
@@ -81,11 +129,8 @@ namespace RepoUniquePascalIdentifier.UnitTests
             }
             catch (InvalidOperationException)
             {
-                // The connection was never opened: the command fails at once, and is recorded all
-                // the same.
+                // As it should: the connection was never opened.
             }
-
-            return Ok();
         }
     }
 }

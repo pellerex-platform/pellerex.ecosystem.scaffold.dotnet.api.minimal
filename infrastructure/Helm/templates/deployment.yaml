@@ -90,8 +90,9 @@ spec:
             - name: DOTNET_SHUTDOWNTIMEOUTSECONDS
               value: "100"
             {{- with .Values.nodeCollectorEndpoint }}
-            # The shard's node collector, where the app sends its traces (api/Startup.Traces.cs).
-            # Written only when nodeCollectorEndpoint is set, so an empty value leaves it out.
+            # The shard's node collector, where the app sends its traces and its log lines
+            # (api/Startup.Traces.cs). Written only when nodeCollectorEndpoint is set, so an empty
+            # value leaves it out.
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ . | quote }}
             {{- end }}

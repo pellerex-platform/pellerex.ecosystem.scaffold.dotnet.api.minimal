@@ -22,7 +22,7 @@ namespace RepoUniquePascalIdentifier
 
         public static void Main(string[] args)
         {
-            Log.Logger = LoggingConfigurations.GetLogger();
+            Log.Logger = LoggingConfigurations.GetLogger(Startup.BuildConfiguration());
 
             try
             {

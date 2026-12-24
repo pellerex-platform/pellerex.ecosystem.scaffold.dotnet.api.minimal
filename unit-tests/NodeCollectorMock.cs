@@ -23,32 +23,48 @@ namespace RepoUniquePascalIdentifier.UnitTests
 {
     /// <summary>
     /// A stand-in for the node collector of the shard the app runs on, given to the apps
-    /// <see cref="NodeCollectorTraceTests"/> starts. It takes what the app's exporter sends the way
-    /// the node collector does, over OTLP gRPC: HTTP/2 without TLS, on a port of its own on this
-    /// computer, the export call of OTLP's trace service only. It keeps each span it is sent, with
-    /// the attributes of the app that sent it, for the test to read, and answers that the spans
-    /// were taken. One that never answers holds each export call until it is disposed, as a
-    /// collector that has stopped answering would.
+    /// <see cref="NodeCollectorTraceTests"/> and <see cref="NodeCollectorLineTests"/> start. It
+    /// takes what the app's exporters send the way the node collector does, over OTLP gRPC: HTTP/2
+    /// without TLS, on a port of its own on this computer, the export calls of OTLP's trace service
+    /// and log service only. It keeps each span and log line it is sent, with the attributes of the
+    /// app that sent it, for the test to read, and answers that they were taken. A call over 4 MB
+    /// it refuses whole, as the node collector does, and keeps nothing of it. So it does with a
+    /// call that holds a text that is not valid UTF-8, which protobuf does not allow. One that
+    /// never answers holds each export call until it is disposed, as a collector that has stopped
+    /// answering would.
     /// <code>
-    ///   the app's exporter sends a batch of spans: one gRPC message, over HTTP/2
+    ///   an exporter of the app sends a batch of spans or lines: one gRPC message, over HTTP/2
     ///        |
-    ///   this stand-in reads the message's protobuf fields: the app's attributes, then each span
+    ///   this stand-in reads the message's protobuf fields: the app's attributes, then each record
     ///        |
-    ///   it keeps the spans and answers with an empty reply and gRPC status 0, or never answers
+    ///   it keeps the records and answers with an empty reply and gRPC status 0, refuses a message
+    ///   over 4 MB with gRPC status 8 and one it cannot read with gRPC status 13, or never answers
     /// </code>
     /// Its own server makes its activities under a name of its own, so the app's recorders, which
     /// listen to every ASP.NET Core server in the process, never record the export calls it takes.
     /// </summary>
-    public sealed class TraceCollectorMock : IAsyncDisposable
+    public sealed class NodeCollectorMock : IAsyncDisposable
     {
         /// <summary>
         /// The address of the export call of OTLP's trace service, as gRPC names it.
         /// </summary>
-        public const string ExportAddress = "/opentelemetry.proto.collector.trace.v1.TraceService/Export";
+        public const string TraceExportAddress = "/opentelemetry.proto.collector.trace.v1.TraceService/Export";
+
+        /// <summary>
+        /// The address of the export call of OTLP's log service, as gRPC names it.
+        /// </summary>
+        public const string LineExportAddress = "/opentelemetry.proto.collector.logs.v1.LogsService/Export";
+
+        /// <summary>
+        /// The largest message the node collector takes: 4 MB, the default of a gRPC server.
+        /// </summary>
+        public const int LargestMessageInBytes = 4 * 1024 * 1024;
 
         private const string GrpcContentType = "application/grpc";
         private const string GrpcStatusTrailer = "grpc-status";
         private const string GrpcStatusOk = "0";
+        private const string GrpcStatusMessageTooLarge = "8";
+        private const string GrpcStatusMessageUnreadable = "13";
 
         // A gRPC message is framed by one byte that says whether it is compressed and four that
         // give its length.
@@ -56,18 +72,29 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
         // The name the stand-in's own server makes its activities under, which no recorder of the
         // app listens to.
-        private const string OwnActivityName = "RepoUniquePascalIdentifier.UnitTests.TraceCollectorMock";
+        private const string OwnActivityName = "RepoUniquePascalIdentifier.UnitTests.NodeCollectorMock";
 
-        // The fields of OTLP's messages the stand-in reads (opentelemetry/proto, trace and common).
-        private const int RequestResourceSpansField = 1;
-        private const int ResourceSpansResourceField = 1;
-        private const int ResourceSpansScopeSpansField = 2;
-        private const int ResourceAttributesField = 1;
-        private const int ScopeSpansSpansField = 2;
+        // The fields of OTLP's messages the stand-in reads (opentelemetry/proto, trace, logs and
+        // common). A message of spans and one of lines are built the same way: the records of each
+        // app, then those of each of its recorders.
+        private const int RequestAppRecordsField = 1;
+        private const int AppRecordsAppField = 1;
+        private const int AppRecordsRecorderRecordsField = 2;
+        private const int AppAttributesField = 1;
+        private const int RecorderRecordsRecordsField = 2;
         private const int SpanTraceIdField = 1;
         private const int SpanNameField = 5;
         private const int SpanKindField = 6;
         private const int SpanAttributesField = 9;
+        private const int SpanEventsField = 11;
+        private const int SpanStatusField = 15;
+        private const int SpanEventAttributesField = 3;
+        private const int StatusTextField = 2;
+        private const int LineSeverityNumberField = 2;
+        private const int LineTextField = 5;
+        private const int LineAttributesField = 6;
+        private const int LineTraceIdField = 9;
+        private const int LineSpanIdField = 10;
         private const int KeyValueKeyField = 1;
         private const int KeyValueValueField = 2;
         private const int AnyValueStringField = 1;
@@ -86,15 +113,22 @@ namespace RepoUniquePascalIdentifier.UnitTests
         private static readonly TimeSpan LongestWaitForASpan = TimeSpan.FromSeconds(15);
         private static readonly TimeSpan PauseBetweenLooks = TimeSpan.FromMilliseconds(50);
 
+        // Reads a text and fails on one that is not valid UTF-8, where Encoding.UTF8 would put a
+        // replacement character in its place and hide it.
+        private static readonly UTF8Encoding OnlyValidUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
         private readonly ConcurrentQueue<ReceivedSpan> spansReceived = new();
+        private readonly ConcurrentQueue<ReceivedLine> linesReceived = new();
+        private readonly ConcurrentQueue<int> recordsInEachCall = new();
         private readonly ConcurrentQueue<string> contentTypesReceived = new();
         private readonly CancellationTokenSource stopping = new();
         private readonly bool neverAnswers;
         private WebApplication server;
         private int exportsHeld;
+        private int exportsRefused;
         private bool disposed;
 
-        private TraceCollectorMock(bool neverAnswers)
+        private NodeCollectorMock(bool neverAnswers)
         {
             this.neverAnswers = neverAnswers;
         }
@@ -111,6 +145,27 @@ namespace RepoUniquePascalIdentifier.UnitTests
         public IReadOnlyCollection<string> ContentTypesReceived => this.contentTypesReceived.ToArray();
 
         /// <summary>
+        /// The spans kept so far.
+        /// </summary>
+        public IReadOnlyCollection<ReceivedSpan> SpansReceived => this.spansReceived.ToArray();
+
+        /// <summary>
+        /// The log lines kept so far.
+        /// </summary>
+        public IReadOnlyCollection<ReceivedLine> LinesReceived => this.linesReceived.ToArray();
+
+        /// <summary>
+        /// How many spans or lines each export call taken so far held.
+        /// </summary>
+        public IReadOnlyCollection<int> RecordsInEachCall => this.recordsInEachCall.ToArray();
+
+        /// <summary>
+        /// The export calls refused so far, because their message was over 4 MB or held a text that
+        /// is not valid UTF-8.
+        /// </summary>
+        public int ExportsRefused => Volatile.Read(ref this.exportsRefused);
+
+        /// <summary>
         /// The export calls a stand-in that never answers is holding now.
         /// </summary>
         public int ExportsHeld => Volatile.Read(ref this.exportsHeld);
@@ -119,9 +174,9 @@ namespace RepoUniquePascalIdentifier.UnitTests
         /// Starts a stand-in on a free port of this computer, one that answers each export call, or,
         /// with <paramref name="neverAnswers"/>, one that holds each until it is disposed.
         /// </summary>
-        public static async Task<TraceCollectorMock> StartAsync(bool neverAnswers = false)
+        public static async Task<NodeCollectorMock> StartAsync(bool neverAnswers = false)
         {
-            var collector = new TraceCollectorMock(neverAnswers);
+            var collector = new NodeCollectorMock(neverAnswers);
 
             var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
 
@@ -206,10 +261,13 @@ namespace RepoUniquePascalIdentifier.UnitTests
             this.stopping.Dispose();
         }
 
-        // Keeps the spans of an export call and answers it, or holds it until the stand-in stops.
+        // Keeps the records of an export call and answers it, refuses it when it is too large or
+        // cannot be read, or holds it until the stand-in stops.
         private async Task TakeExportAsync(HttpContext context)
         {
-            if (context.Request.Path != ExportAddress)
+            var isOfLines = context.Request.Path == LineExportAddress;
+
+            if (!isOfLines && context.Request.Path != TraceExportAddress)
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
 
@@ -222,9 +280,29 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
             await context.Request.Body.CopyToAsync(body, context.RequestAborted);
 
-            foreach (var span in ReadSpans(body.ToArray()))
+            if (body.Length - GrpcFrameHeaderLength > LargestMessageInBytes)
             {
-                this.spansReceived.Enqueue(span);
+                this.Refuse(context, GrpcStatusMessageTooLarge);
+
+                return;
+            }
+
+            try
+            {
+                if (isOfLines)
+                {
+                    this.Keep(ReadRecords(body.ToArray(), ReadLine), this.linesReceived);
+                }
+                else
+                {
+                    this.Keep(ReadRecords(body.ToArray(), ReadSpan), this.spansReceived);
+                }
+            }
+            catch (DecoderFallbackException)
+            {
+                this.Refuse(context, GrpcStatusMessageUnreadable);
+
+                return;
             }
 
             if (this.neverAnswers)
@@ -239,6 +317,15 @@ namespace RepoUniquePascalIdentifier.UnitTests
             await context.Response.Body.WriteAsync(new byte[GrpcFrameHeaderLength], context.RequestAborted);
 
             context.Response.AppendTrailer(GrpcStatusTrailer, GrpcStatusOk);
+        }
+
+        private void Refuse(HttpContext context, string grpcStatus)
+        {
+            Interlocked.Increment(ref this.exportsRefused);
+
+            context.Response.ContentType = GrpcContentType;
+
+            context.Response.Headers[GrpcStatusTrailer] = grpcStatus;
         }
 
         private async Task HoldUntilStoppedAsync(CancellationToken callEnded)
@@ -261,10 +348,21 @@ namespace RepoUniquePascalIdentifier.UnitTests
             }
         }
 
-        // The spans of each gRPC message in the body, with the attributes of the app that sent them.
-        private static List<ReceivedSpan> ReadSpans(byte[] body)
+        private void Keep<T>(List<T> records, ConcurrentQueue<T> received)
         {
-            var spans = new List<ReceivedSpan>();
+            this.recordsInEachCall.Enqueue(records.Count);
+
+            foreach (var record in records)
+            {
+                received.Enqueue(record);
+            }
+        }
+
+        // The spans or lines of each gRPC message in the body, with the attributes of the app that
+        // sent them.
+        private static List<T> ReadRecords<T>(byte[] body, Func<ReadOnlyMemory<byte>, IReadOnlyDictionary<string, string>, T> readRecord)
+        {
+            var records = new List<T>();
 
             for (var frame = 0; frame + GrpcFrameHeaderLength <= body.Length;)
             {
@@ -272,17 +370,17 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
                 var message = body.AsMemory(frame + GrpcFrameHeaderLength, length);
 
-                foreach (var resourceSpans in Fields(message, RequestResourceSpansField))
+                foreach (var appRecords in Fields(message, RequestAppRecordsField))
                 {
-                    var appAttributes = Fields(resourceSpans, ResourceSpansResourceField)
-                        .Select(resource => ReadAttributes(Fields(resource, ResourceAttributesField)))
+                    var appAttributes = Fields(appRecords, AppRecordsAppField)
+                        .Select(app => ReadAttributes(Fields(app, AppAttributesField)))
                         .FirstOrDefault() ?? new Dictionary<string, string>();
 
-                    foreach (var scopeSpans in Fields(resourceSpans, ResourceSpansScopeSpansField))
+                    foreach (var recorderRecords in Fields(appRecords, AppRecordsRecorderRecordsField))
                     {
-                        foreach (var span in Fields(scopeSpans, ScopeSpansSpansField))
+                        foreach (var record in Fields(recorderRecords, RecorderRecordsRecordsField))
                         {
-                            spans.Add(ReadSpan(span, appAttributes));
+                            records.Add(readRecord(record, appAttributes));
                         }
                     }
                 }
@@ -290,7 +388,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
                 frame += GrpcFrameHeaderLength + length;
             }
 
-            return spans;
+            return records;
         }
 
         private static ReceivedSpan ReadSpan(ReadOnlyMemory<byte> span, IReadOnlyDictionary<string, string> appAttributes)
@@ -305,6 +403,28 @@ namespace RepoUniquePascalIdentifier.UnitTests
                 Text(fields.FirstOrDefault(field => field.Number == SpanNameField)),
                 otlpKind > 0 ? (ActivityKind)(otlpKind - 1) : ActivityKind.Internal,
                 ReadAttributes(fields.Where(field => field.Number == SpanAttributesField).Select(field => field.Bytes)),
+                fields
+                    .Where(field => field.Number == SpanEventsField)
+                    .Select(spanEvent => ReadAttributes(Fields(spanEvent.Bytes, SpanEventAttributesField)))
+                    .ToArray(),
+                fields
+                    .Where(field => field.Number == SpanStatusField)
+                    .Select(status => Text(ReadFields(status.Bytes).FirstOrDefault(field => field.Number == StatusTextField)))
+                    .FirstOrDefault(),
+                appAttributes
+            );
+        }
+
+        private static ReceivedLine ReadLine(ReadOnlyMemory<byte> line, IReadOnlyDictionary<string, string> appAttributes)
+        {
+            var fields = ReadFields(line);
+
+            return new ReceivedLine(
+                fields.Where(field => field.Number == LineTextField).Select(field => Text(ReadFields(field.Bytes).FirstOrDefault())).FirstOrDefault(),
+                fields.Where(field => field.Number == LineSeverityNumberField).Select(field => (int)field.Varint).FirstOrDefault(),
+                Convert.ToHexStringLower(fields.FirstOrDefault(field => field.Number == LineTraceIdField).Bytes.Span),
+                Convert.ToHexStringLower(fields.FirstOrDefault(field => field.Number == LineSpanIdField).Bytes.Span),
+                ReadAttributes(fields.Where(field => field.Number == LineAttributesField).Select(field => field.Bytes)),
                 appAttributes
             );
         }
@@ -328,7 +448,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
                 attributes[key] = value.Number switch
                 {
                     AnyValueStringField => Text(value),
-                    AnyValueBoolField => (value.Varint != 0).ToString(),
+                    AnyValueBoolField => value.Varint != 0 ? "true" : "false",
                     AnyValueIntField => ((long)value.Varint).ToString(CultureInfo.InvariantCulture),
                     AnyValueDoubleField => BitConverter.ToDouble(value.Bytes.Span).ToString(CultureInfo.InvariantCulture),
                     _ => string.Empty,
@@ -345,7 +465,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
         private static string Text(ProtobufField field)
         {
-            return Encoding.UTF8.GetString(field.Bytes.Span);
+            return OnlyValidUtf8.GetString(field.Bytes.Span);
         }
 
         // The fields of one protobuf message, in the order they were written.
