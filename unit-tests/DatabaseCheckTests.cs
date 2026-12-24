@@ -64,6 +64,12 @@ namespace RepoUniquePascalIdentifier.UnitTests
         // listens before the database check's own limit does.
         private const int ShortestConnectionTimeLimitSeconds = 1;
 
+        // The driver opens only a few new connections at a time, a single one on a computer with one
+        // processor, and a connection waiting for its turn uses up its own time limit. There the
+        // test whose database never answers would hold the one turn, so the tests that open a
+        // connection with the real driver never run at the same time.
+        private const string OneRealConnectionAtATime = "OneRealConnectionAtATime";
+
         // Where the template's settings set the level of the lines the log keeps.
         private const string LogLevelsSection = "Serilog:MinimumLevel";
 
@@ -297,6 +303,42 @@ namespace RepoUniquePascalIdentifier.UnitTests
                 );
         }
 
+        // An app owner may give the connection string a shorter time limit than the check's own.
+        // When it runs out while the driver is still busy opening other connections, the driver
+        // throws a TimeoutException, which is not one of its database failures.
+        [Test]
+        public async Task DatabaseCheck_AnswersNotReached_WhenTheDriverGivesUpBeforeItsTurnToConnect()
+        {
+            var driver = new DatabaseDriverMock(
+                refusalOfTheConnection: new TimeoutException(RefusalThatNamesTheDatabase)
+            );
+
+            var lines = new LogSinkMock();
+
+            using var log = TheTemplatesLogWritingTo(lines);
+
+            using var factory = new WebApplicationFactory<Program>();
+
+            using var app = WithTheLog(
+                WithTheDriver(WithTheConnectionString(factory, TheAppsConnectionString), driver),
+                log
+            );
+
+            using var client = app.CreateClient();
+
+            using var reply = await client.GetAsync(DatabaseCheckRoute);
+
+            await Assert.That(reply.StatusCode).IsEqualTo(HttpStatusCode.ServiceUnavailable);
+            await Assert
+                .That(await reply.Content.ReadAsStringAsync())
+                .IsEqualTo("{\"database\":\"not-reached\"}");
+            await Assert
+                .That(string.Join(" | ", TheChecksLines(lines)))
+                .IsEqualTo(
+                    "Warning: Database check: the database was not reached (TimeoutException)"
+                );
+        }
+
         [Test]
         public async Task DatabaseCheck_AnswersNotReachedAndNothingMore_WhenTheQueryFails()
         {
@@ -326,6 +368,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
         // replies, with the connection string's own time limit of 30 seconds: the check's own five
         // seconds end the wait.
         [Test]
+        [NotInParallel(OneRealConnectionAtATime)]
         public async Task DatabaseCheck_AnswersNotReachedAfterFiveSeconds_WhenTheDatabaseNeverAnswers()
         {
             var silentDatabase = new TcpListener(IPAddress.Loopback, 0);
@@ -382,6 +425,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
         // line gives SQL Server's error number, and none of the driver's text, which names the
         // server.
         [Test]
+        [NotInParallel(OneRealConnectionAtATime)]
         public async Task DatabaseCheck_WritesOneWarningWithTheSqlErrorNumberAndNoPartOfTheDatabase_WhenNothingAnswersAtTheDatabasesAddress()
         {
             var addressWhereNothingListens = AnAddressWhereNothingListens();
