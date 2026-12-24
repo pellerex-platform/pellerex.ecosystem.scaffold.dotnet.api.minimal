@@ -96,11 +96,19 @@ namespace RepoUniquePascalIdentifier.Health
                 await this.RunTheReadOnlyQueryAsync(connectionString, timeLimit.Token);
             }
             catch (Exception exception)
-                when (exception is DbException or OperationCanceledException or ArgumentException)
+                when (exception
+                        is DbException
+                            or OperationCanceledException
+                            or TimeoutException
+                            or ArgumentException
+                )
             {
                 // The driver's own failures: the database refused or could not be found
-                // (DbException), the time limit ended the wait (OperationCanceledException) or the
-                // connection string could not be read (ArgumentException).
+                // (DbException), the time limit ended the wait (OperationCanceledException), the
+                // connection string's own shorter time limit ran out while the driver was still
+                // busy opening other connections (TimeoutException: it opens only a few new ones
+                // at a time, a single one when the app has one processor) or the connection
+                // string could not be read (ArgumentException).
                 if (timeLimit.IsCancellationRequested)
                 {
                     this.logger.LogWarning(

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data.Common;
@@ -22,7 +23,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
         /// answers the query when neither is given.
         /// </summary>
         public DatabaseDriverMock(
-            DbException refusalOfTheConnection = null,
+            Exception refusalOfTheConnection = null,
             DbException failureOfTheQuery = null
         )
         {
@@ -31,9 +32,10 @@ namespace RepoUniquePascalIdentifier.UnitTests
         }
 
         /// <summary>
-        /// What the database answers a connection with, or null when it lets it open.
+        /// What a connection fails with, or null when it opens: the database's refusal, or a failure
+        /// of the driver's own.
         /// </summary>
-        public DbException RefusalOfTheConnection { get; }
+        public Exception RefusalOfTheConnection { get; }
 
         /// <summary>
         /// What the database answers a query with, or null when it answers it.
