@@ -145,20 +145,19 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
             using var reply = await client.SendAsync(ACallInTrace(traceId, OutgoingCallsRouteMock.Route));
 
-            var requestSpan = await collector.WaitForSpanAsync(span => IsOfTrace(span, traceId) && span.Kind == ActivityKind.Server);
+            var requestSpan = await collector.WaitForSpanAsync(traceId, span => span.Kind == ActivityKind.Server);
 
-            var serviceCallSpan = await collector.WaitForSpanAsync(span =>
-                IsOfTrace(span, traceId) && span.Kind == ActivityKind.Client && span.Attributes.ContainsKey(CalledAddressAttribute)
+            var serviceCallSpan = await collector.WaitForSpanAsync(
+                traceId,
+                span => span.Kind == ActivityKind.Client && span.Attributes.ContainsKey(CalledAddressAttribute)
             );
 
-            var databaseCallSpan = await collector.WaitForSpanAsync(span =>
-                IsOfTrace(span, traceId) && span.Kind == ActivityKind.Client && span.Attributes.ContainsKey(DatabaseSystemAttribute)
+            var databaseCallSpan = await collector.WaitForSpanAsync(
+                traceId,
+                span => span.Kind == ActivityKind.Client && span.Attributes.ContainsKey(DatabaseSystemAttribute)
             );
 
             await Assert.That(reply.StatusCode).IsEqualTo(HttpStatusCode.OK);
-            await Assert.That(requestSpan).IsNotNull();
-            await Assert.That(serviceCallSpan).IsNotNull();
-            await Assert.That(databaseCallSpan).IsNotNull();
 
             foreach (var span in new[] { requestSpan, serviceCallSpan, databaseCallSpan })
             {
@@ -190,20 +189,19 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
             using var reply = await client.SendAsync(ACallInTrace(traceId, OutgoingCallsRouteMock.Route + GatewayQuery));
 
-            var requestSpan = await collector.WaitForSpanAsync(span => IsOfTrace(span, traceId) && span.Kind == ActivityKind.Server);
+            var requestSpan = await collector.WaitForSpanAsync(traceId, span => span.Kind == ActivityKind.Server);
 
-            var serviceCallSpan = await collector.WaitForSpanAsync(span =>
-                IsOfTrace(span, traceId) && span.Kind == ActivityKind.Client && span.Attributes.ContainsKey(CalledAddressAttribute)
+            var serviceCallSpan = await collector.WaitForSpanAsync(
+                traceId,
+                span => span.Kind == ActivityKind.Client && span.Attributes.ContainsKey(CalledAddressAttribute)
             );
 
-            var databaseCallSpan = await collector.WaitForSpanAsync(span =>
-                IsOfTrace(span, traceId) && span.Kind == ActivityKind.Client && span.Attributes.ContainsKey(DatabaseSystemAttribute)
+            var databaseCallSpan = await collector.WaitForSpanAsync(
+                traceId,
+                span => span.Kind == ActivityKind.Client && span.Attributes.ContainsKey(DatabaseSystemAttribute)
             );
 
             await Assert.That(reply.StatusCode).IsEqualTo(HttpStatusCode.OK);
-            await Assert.That(requestSpan).IsNotNull();
-            await Assert.That(serviceCallSpan).IsNotNull();
-            await Assert.That(databaseCallSpan).IsNotNull();
             await Assert.That(requestSpan.Attributes.ContainsKey(RequestQueryTextAttribute)).IsFalse();
             await Assert.That(ValuesHolding(requestSpan, GatewayQueryKey)).IsEqualTo(string.Empty);
             await Assert.That(serviceCallSpan.Attributes[CalledAddressAttribute]).IsEqualTo(QueryTextRemovingTelemetryInitializerTests.CalledAddress);
@@ -234,12 +232,11 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
             // The sample call's span is sent in the same batch as the health call's would be, or a
             // later one, so once it has arrived the health call's span would have too.
-            var sampleSpan = await collector.WaitForSpanAsync(span => IsOfTrace(span, sampleTraceId));
+            await collector.WaitForSpanAsync(sampleTraceId, span => span.Kind == ActivityKind.Server);
 
-            var healthSpan = await collector.WaitForSpanAsync(span => IsOfTrace(span, healthTraceId) && span.Kind == ActivityKind.Server);
+            var healthSpans = collector.SpansReceived.Count(span => span.TraceId == healthTraceId.ToHexString());
 
-            await Assert.That(sampleSpan).IsNotNull();
-            await Assert.That(healthSpan).IsNull();
+            await Assert.That(healthSpans).IsEqualTo(0);
         }
 
         [Test]
@@ -325,9 +322,8 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
             using var reply = await client.SendAsync(ACallInTrace(traceId, address));
 
-            var requestSpan = await collector.WaitForSpanAsync(span => IsOfTrace(span, traceId) && span.Kind == ActivityKind.Server);
+            var requestSpan = await collector.WaitForSpanAsync(traceId, span => span.Kind == ActivityKind.Server);
 
-            await Assert.That(requestSpan).IsNotNull();
             await Assert.That(requestSpan.Attributes[RequestOperationName.Attribute]).IsEqualTo(expectedName);
         }
 
@@ -346,12 +342,10 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
             using var reply = await client.SendAsync(ACallInTrace(traceId, OutgoingCallsRouteMock.RouteWithAnId));
 
-            var serviceCallSpan = await collector.WaitForSpanAsync(span => IsOfTrace(span, traceId) && span.Attributes.ContainsKey(CalledAddressAttribute));
+            var serviceCallSpan = await collector.WaitForSpanAsync(traceId, span => span.Attributes.ContainsKey(CalledAddressAttribute));
 
-            var databaseCallSpan = await collector.WaitForSpanAsync(span => IsOfTrace(span, traceId) && span.Attributes.ContainsKey(DatabaseSystemAttribute));
+            var databaseCallSpan = await collector.WaitForSpanAsync(traceId, span => span.Attributes.ContainsKey(DatabaseSystemAttribute));
 
-            await Assert.That(serviceCallSpan).IsNotNull();
-            await Assert.That(databaseCallSpan).IsNotNull();
             await Assert.That(serviceCallSpan.Attributes[RequestOperationName.Attribute]).IsEqualTo("GET /v1/orders/{id}");
             await Assert.That(databaseCallSpan.Attributes[RequestOperationName.Attribute]).IsEqualTo("GET /v1/orders/{id}");
         }
@@ -376,15 +370,14 @@ namespace RepoUniquePascalIdentifier.UnitTests
                 using var reply = await client.SendAsync(ACallInTrace(traceId, FailingRouteMock.RouteWithALongStack));
             }
 
-            // What the app still holds is sent as it stops, so every span has been sent after this.
-            await app.DisposeAsync();
+            var spans = new List<ReceivedSpan>();
 
-            var spans = collector.SpansReceived.Where(span => span.Attributes.ContainsKey(FailingRouteMock.LongAttribute)).ToArray();
-
-            var tracesReceived = spans.Select(span => span.TraceId).ToHashSet();
+            foreach (var traceId in traceIds)
+            {
+                spans.Add(await collector.WaitForSpanAsync(traceId, span => span.Attributes.ContainsKey(FailingRouteMock.LongAttribute)));
+            }
 
             await Assert.That(collector.ExportsRefused).IsEqualTo(0);
-            await Assert.That(traceIds.Count(traceId => tracesReceived.Contains(traceId.ToHexString()))).IsEqualTo(CallsInABurst);
             await Assert.That(collector.RecordsInEachCall.Max()).IsLessThanOrEqualTo(50);
 
             var stack = spans[0].Events.Single()["exception.stacktrace"];
@@ -422,11 +415,6 @@ namespace RepoUniquePascalIdentifier.UnitTests
             call.Headers.Add(HeaderNames.TraceParent, QueryTextRemovingTelemetryInitializerTests.ATraceParentFor(traceId));
 
             return call;
-        }
-
-        private static bool IsOfTrace(ReceivedSpan span, ActivityTraceId traceId)
-        {
-            return span.TraceId == traceId.ToHexString();
         }
 
         // The span's name and attributes whose value holds the given text, one per line; empty when
