@@ -9,6 +9,8 @@ namespace RepoUniquePascalIdentifier.UnitTests
     /// </summary>
     public static class TestSessionSetUp
     {
+        private const string LogStoreSetting = "Monitoring__AzureApplicationConnectionString";
+
         /// <summary>
         /// The app reads the name of its environment from the process's environment variables on
         /// every request (<see cref="RepoUniquePascalIdentifier.Configuration.LogContextEnrichment"/>,
@@ -25,6 +27,18 @@ namespace RepoUniquePascalIdentifier.UnitTests
                 CommonLibrary.Constants.EnvironmentVariable,
                 Environments.Development
             );
+        }
+
+        /// <summary>
+        /// Empties the app's log store setting, as the image build does before it runs the tests
+        /// (Dockerfile), so a run on a developer's computer is the same run: the tests send nothing
+        /// to a deployed environment's logs, and the Application Insights library makes no call of
+        /// its own among the calls the tests count.
+        /// </summary>
+        [Before(HookType.TestSession)]
+        public static void EmptyTheLogStoreSetting()
+        {
+            Environment.SetEnvironmentVariable(LogStoreSetting, string.Empty);
         }
     }
 }
