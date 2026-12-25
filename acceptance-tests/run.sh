@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # The entrypoint of an acceptance-test pack: the one command every invoker runs, whatever test
-# framework the pack uses (11_acceptance-tests/03_SUITE_FORMAT.md, "The entrypoint"):
+# framework the pack uses:
 #
 #   acceptance-tests/run.sh --type <Release|Acceptance> --target <url> --out <path> [--run-id <run id>]
 #
@@ -13,9 +13,9 @@
 #             all carry the same one; without it, run.sh makes its own
 #
 # The test identity's credential is not an argument: it arrives as a mounted folder of files, one
-# per key, which the family's tests read (03_SUITE_FORMAT.md, "The entrypoint").
+# per key, which the family's tests read.
 #
-# It ends with one of three exit codes, fixed forever (05_CONSUMER_CONTRACT.md, "Exit codes"):
+# It ends with one of three exit codes, and what each one means never changes:
 #
 #   0  Green   every selected test passed
 #   1  Red     the run finished and at least one test failed
@@ -31,8 +31,8 @@
 # digits that no other record of the run shares, joined by hyphens, as in dsp-run-9f3k2m7q1x-01.
 # Tear-down deletes by it, and support finds by it what a failed tear-down left behind.
 #
-# This file is the template every family's run.sh is made from (J1-Step1 and J1-Step3, decided
-# 2026-10-14). A family fills in run_selected_tests and changes nothing else.
+# This file is the template every family's run.sh is made from. A family fills in
+# run_selected_tests and changes nothing else.
 
 set -u
 
@@ -216,7 +216,7 @@ case "$?" in
 esac
 
 # A verdict comes with its result file; a run that wrote none broke. Whoever reads the file checks
-# it against the result schema (04_RUN_MODES.md, "Bounds and failure kinds").
+# it against the schema every result file keeps.
 if [ "$exit_code" -ne "$EXIT_ERROR" ] && [ ! -s "$result_path" ]; then
     echo "run.sh: the tests finished but wrote no result file at $result_path" >&2
     exit_code=$EXIT_ERROR
