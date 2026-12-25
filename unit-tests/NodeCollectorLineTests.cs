@@ -83,6 +83,8 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
             var traceId = ActivityTraceId.CreateRandom();
 
+            ReceivedSpan requestSpan = null;
+
             await RunWithTheAppsLogger(collector.Address.ToString(), async () =>
             {
                 using var factory = new WebApplicationFactory<Program>();
@@ -96,14 +98,15 @@ namespace RepoUniquePascalIdentifier.UnitTests
                 call.Headers.Add(CorrelationIdHeader, ACorrelationId);
 
                 using var reply = await client.SendAsync(call);
+
+                // Read before the app closes: its span is made when the request is over.
+                requestSpan = await collector.WaitForSpanAsync(traceId, span => span.Kind == ActivityKind.Server);
             });
 
             // The logger has closed, so every line has been sent.
             var lines = collector.LinesReceived.Where(line => line.TraceId == traceId.ToHexString()).ToArray();
 
             var line = lines.Single(line => line.Text == OutgoingCallsRouteMock.LineText);
-
-            var requestSpan = await collector.WaitForSpanAsync(span => span.TraceId == traceId.ToHexString() && span.Kind == ActivityKind.Server);
 
             await Assert.That(line.SeverityNumber).IsEqualTo(InformationLevel);
             await Assert.That(line.SpanId.Length).IsEqualTo(16);
@@ -237,7 +240,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
             var line = collector.LinesReceived.Single(line => line.TraceId == traceId.ToHexString() && line.Text == LineOfATest);
 
-            // The app has stopped, so every span has been sent.
+            // The app has stopped, so the spans of both calls have been sent.
             var spans = collector.SpansReceived.Where(span => span.TraceId == traceId.ToHexString()).ToArray();
 
             await Assert.That(line.Attributes["RequestOperation"]).IsEqualTo("GET /health/live");
@@ -284,7 +287,7 @@ namespace RepoUniquePascalIdentifier.UnitTests
                 using var reply = await client.SendAsync(NodeCollectorTraceTests.ACallInTrace(traceId, "v1/hello"));
 
                 // Its span is sent when the request is over.
-                await collector.WaitForSpanAsync(span => span.TraceId == traceId.ToHexString());
+                await collector.WaitForSpanAsync(traceId, span => span.Kind == ActivityKind.Server);
 
                 requestIsOver.SetResult();
 

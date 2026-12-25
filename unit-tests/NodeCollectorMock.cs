@@ -204,20 +204,28 @@ namespace RepoUniquePascalIdentifier.UnitTests
         }
 
         /// <summary>
-        /// The first span <paramref name="isTheSpan"/> picks, looked for until it arrives or fifteen
-        /// seconds have passed; null when none arrives.
+        /// The first span of the given trace that <paramref name="isTheSpan"/> picks, looked for
+        /// until it arrives. When fifteen seconds pass without it, the wait fails and says what did
+        /// arrive. A request's own span is made when the request ends, which is after its reply, and
+        /// the server WebApplicationFactory runs in memory does not wait for that when the app stops:
+        /// a test waits for the span before it closes the app.
         /// </summary>
-        public async Task<ReceivedSpan> WaitForSpanAsync(Func<ReceivedSpan, bool> isTheSpan)
+        public async Task<ReceivedSpan> WaitForSpanAsync(ActivityTraceId traceId, Func<ReceivedSpan, bool> isTheSpan)
         {
             var waitEndsAt = DateTime.UtcNow + LongestWaitForASpan;
 
             while (true)
             {
-                var span = this.spansReceived.FirstOrDefault(isTheSpan);
+                var span = this.spansReceived.FirstOrDefault(received => received.TraceId == traceId.ToHexString() && isTheSpan(received));
 
-                if (span.IsFull() || DateTime.UtcNow >= waitEndsAt)
+                if (span.IsFull())
                 {
                     return span;
+                }
+
+                if (DateTime.UtcNow >= waitEndsAt)
+                {
+                    throw new TimeoutException(this.DescribeWhatArrived(traceId.ToHexString()));
                 }
 
                 await Task.Delay(PauseBetweenLooks);
@@ -317,6 +325,19 @@ namespace RepoUniquePascalIdentifier.UnitTests
             await context.Response.Body.WriteAsync(new byte[GrpcFrameHeaderLength], context.RequestAborted);
 
             context.Response.AppendTrailer(GrpcStatusTrailer, GrpcStatusOk);
+        }
+
+        // The words a wait for a span of the given trace fails with.
+        private string DescribeWhatArrived(string traceId)
+        {
+            var spansOfTheTrace = this.SpansReceived.Where(span => span.TraceId == traceId).Select(span => $"{span.Kind} {span.Name}").ToArray();
+
+            var linesOfTheTrace = this.LinesReceived.Count(line => line.TraceId == traceId);
+
+            return $"The span did not arrive within {LongestWaitForASpan.TotalSeconds} seconds. "
+                + $"Of its trace arrived: {spansOfTheTrace.Length} spans [{string.Join(", ", spansOfTheTrace)}] and {linesOfTheTrace} lines. "
+                + $"In all arrived: {this.SpansReceived.Count} spans and {this.LinesReceived.Count} lines, in {this.RecordsInEachCall.Count} export calls. "
+                + $"Export calls refused: {this.ExportsRefused}, held: {this.ExportsHeld}.";
         }
 
         private void Refuse(HttpContext context, string grpcStatus)
