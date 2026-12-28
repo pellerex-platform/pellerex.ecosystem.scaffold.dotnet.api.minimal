@@ -14,8 +14,9 @@ namespace RepoUniquePascalIdentifier.UnitTests
     /// and its deployment template (infrastructure/Helm) and from the Dockerfile: as the image's own
     /// limited user, never root, on a read-only disk with no way to gain more rights, with the vault
     /// mounted where the app reads its secrets, with its sizes declared and no processor limit, with
-    /// no key to the cluster's own API, with its three health addresses checked and never its
-    /// database check, and with a wait and time enough to finish its calls when a pod leaves.
+    /// no key to the cluster's own API, with names short enough for Kubernetes however long the app's
+    /// own name is, with its three health addresses checked and never its database check, and with a
+    /// wait and time enough to finish its calls when a pod leaves.
     /// Comment lines and empty lines are left out of each block, so only the settings themselves
     /// are compared.
     /// </summary>
@@ -90,6 +91,9 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
         // The value of the node collector's address in each environment's values file.
         private const string NodeCollectorValue = "nodeCollectorEndpoint";
+
+        // How a volume, a container or a setting in a list starts, with its name after it.
+        private const string NameSetting = "- name: ";
 
         [Test]
         [Arguments("production")]
@@ -189,6 +193,30 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
             await Assert.That(Program.SecretsFolder).IsEqualTo("/mnt/secrets-store");
             await Assert.That(Block(values, "volumeMounts")).Contains($"mountPath: {Program.SecretsFolder}");
+        }
+
+        // Kubernetes allows 63 characters in the name of a volume and of a container. The vault's
+        // volume has a fixed name, as it only has to be unique in the app's own pod, and the
+        // container's name is cut. The app here has 40 characters, and its app space too.
+        [Test]
+        [Arguments("production")]
+        [Arguments("staging")]
+        [Arguments("qualityassurance")]
+        public async Task Names_FitWhatKubernetesAllows_WhenTheAppAndItsAppSpaceHaveLongNames(string environment)
+        {
+            const int LongestName = 63;
+
+            var longAppName = $"{new string('a', 40)}-{new string('b', 40)}";
+
+            var names = ReadValuesFile(environment)
+                .Select(line => line.Trim().Replace("RepoUniqueNormalisedIdentifier", longAppName, StringComparison.Ordinal))
+                .Where(line => line.StartsWith(NameSetting, StringComparison.Ordinal))
+                .Select(line => line[NameSetting.Length..].Trim('"'))
+                .ToArray();
+
+            await Assert.That(names.Count(name => name == "keyvault-volume")).IsEqualTo(2);
+            await Assert.That(string.Join(", ", names.Where(name => name.Length > LongestName))).IsEqualTo(string.Empty);
+            await Assert.That(ReadContainerNames()).Contains("{{ .Chart.Name | trunc 63 | trimSuffix \"-\" }}");
         }
 
         // The health test runs once a minute, and the cluster checks its result at two speeds: a
@@ -320,6 +348,19 @@ namespace RepoUniquePascalIdentifier.UnitTests
                 )
                 .Where(line => line.StartsWith(ContainerIndent, StringComparison.Ordinal))
                 .Select(line => line[ContainerIndent.Length..])
+                .ToArray();
+        }
+
+        // The names of the pod's containers in the deployment template.
+        private static string[] ReadContainerNames()
+        {
+            const string ContainerStart = $"        {NameSetting}";
+
+            return File.ReadAllLines(
+                    Path.Combine(RepositoryFolder(), "infrastructure", "Helm", "templates", "deployment.yaml")
+                )
+                .Where(line => line.StartsWith(ContainerStart, StringComparison.Ordinal))
+                .Select(line => line[ContainerStart.Length..])
                 .ToArray();
         }
 

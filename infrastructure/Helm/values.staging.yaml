@@ -27,13 +27,13 @@ secretProviderClass:
   enabled: <secret-provider-class-enabled>
 
 volumes:
-  - name: RepoUniqueNormalisedIdentifier-api-keyvault-volume
+  - name: keyvault-volume
     csiSecretProviderClass: RepoUniqueNormalisedIdentifier-api-vault
 
 # The vault's secrets, one file per secret, in the folder the app reads in container mode
 # (api/Program.cs). A folder outside /root, which the app's own user cannot read.
 volumeMounts:
-  - name: RepoUniqueNormalisedIdentifier-api-keyvault-volume
+  - name: keyvault-volume
     readOnly: true
     mountPath: /mnt/secrets-store
 
