@@ -419,15 +419,17 @@ namespace RepoUniquePascalIdentifier.UnitTests
                 Log.Information(LineAfterTheBrokenOne);
             });
 
-            var requestLine = collector.LinesReceived.Single(line => line.Attributes.ContainsKey("StatusCode"));
+            // The logger and the spans belong to the whole process, so the line and the span of this
+            // call are found by its address, which no other test calls.
+            var requestLine = collector.LinesReceived.Single(line =>
+                line.Attributes.ContainsKey("StatusCode") && line.Attributes.GetValueOrDefault("RequestPath") == AddressWithABrokenCharacter);
 
-            var requestSpan = collector.SpansReceived.Single(span => span.Kind == ActivityKind.Server);
+            var requestSpan = collector.SpansReceived.Single(span =>
+                span.Kind == ActivityKind.Server && span.Attributes.GetValueOrDefault("url.path") == AddressWithABrokenCharacter);
 
             await Assert.That(collector.ExportsRefused).IsEqualTo(0);
             await Assert.That(collector.LinesReceived.Count(line => line.Text is LineBeforeTheBrokenOne or LineAfterTheBrokenOne)).IsEqualTo(2);
-            await Assert.That(requestLine.Attributes["RequestPath"]).IsEqualTo(AddressWithABrokenCharacter);
             await Assert.That(requestLine.Attributes["RequestOperation"]).IsEqualTo("GET");
-            await Assert.That(requestSpan.Attributes["url.path"]).IsEqualTo(AddressWithABrokenCharacter);
             await Assert.That(requestSpan.Attributes["order.note"]).IsEqualTo(BrokenTextAsItArrives);
             await Assert.That(requestSpan.Events.Single()["exception.message"]).IsEqualTo(BrokenTextAsItArrives);
         }
