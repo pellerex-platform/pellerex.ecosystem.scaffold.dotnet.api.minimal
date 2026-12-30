@@ -11,7 +11,8 @@ namespace RepoUniquePascalIdentifier.UnitTests
 {
     /// <summary>
     /// How the cluster runs the app, read as text from the chart's values file for each environment
-    /// and its deployment template (infrastructure/Helm) and from the Dockerfile: as the image's own
+    /// and its deployment template (infrastructure/Helm), from the Dockerfile and from the release
+    /// file (.github/workflows/cd.yaml): installed under a name of its own, as the image's own
     /// limited user, never root, on a read-only disk with no way to gain more rights, with the vault
     /// mounted where the app reads its secrets, with its sizes declared and no processor limit, with
     /// no key to the cluster's own API, with names short enough for Kubernetes however long the app's
@@ -328,6 +329,24 @@ namespace RepoUniquePascalIdentifier.UnitTests
 
             await Assert.That(userLine).IsGreaterThan(finalStage.IndexOf(CopyStep, StringComparison.Ordinal));
             await Assert.That(userLine).IsLessThan(finalStage.IndexOf(EntryPointStep, StringComparison.Ordinal));
+        }
+
+        // The setup fills the mark in with the app's own name, hyphens kept, so no two apps of an app
+        // space are installed under one name.
+        [Test]
+        public async Task App_IsInstalledUnderANameOfItsOwn_WhenReleasedToEachEnvironment()
+        {
+            const string InstalledName = "helm_release_name: \"<managed-service-name>-app\"";
+
+            var installedNames = File.ReadAllLines(
+                    Path.Combine(RepositoryFolder(), ".github", "workflows", "cd.yaml")
+                )
+                .Select(line => line.Trim())
+                .Where(line => line.StartsWith("helm_release_name", StringComparison.Ordinal));
+
+            await Assert
+                .That(string.Join("\n", installedNames))
+                .IsEqualTo(string.Join("\n", Enumerable.Repeat(InstalledName, 3)));
         }
 
         private static string[] ReadValuesFile(string environment)
