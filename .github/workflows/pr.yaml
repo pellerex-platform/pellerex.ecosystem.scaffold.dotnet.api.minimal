@@ -139,15 +139,35 @@ jobs:
           path: ${{ steps.standup.outputs.work }}/result.json
           if-no-files-found: warn
 
-      # The check passes only when every test passed: 1 is a failed test, 2 a run that broke.
+      # The check passes only when every test passed: 1 is a failed test, 2 a run that broke. After a
+      # failed test it prints a line for each one that failed, 20 at most: its name, what was expected
+      # and what came, from the result file, whose secrets are taken out. Each line starts with a dash
+      # and holds no ##[ or ##vso[, so none of them is read as a command, and is cut at 500
+      # characters. Only the first 5,000 characters of a test's text are read: jq takes minutes over a
+      # very long one. azure-pull-request-checks.yml prints the same lines.
       - name: Pass only when every acceptance test passed
         if: ${{ !cancelled() }}
         env:
           EXIT_CODE: ${{ steps.tests.outputs.exit-code }}
+          WORK: ${{ steps.standup.outputs.work }}
         run: |
           case "$EXIT_CODE" in
             0) echo "Every acceptance test passed." ;;
-            1) echo "::error::An acceptance test failed. The acceptance-tests artifact holds each test with its requests and answers."; exit 1 ;;
+            1)
+              echo "::error::An acceptance test failed. The acceptance-tests artifact holds each test with its requests and answers."
+              jq --raw-output '
+                [.TestResults[] | select(.Outcome == "Failed")]
+                | (
+                    .[:20][]
+                    | "- \(.Name): \(.FailureReason)"[:5000]
+                    | gsub("[\\s\\p{Cc}]+"; " ")
+                    | gsub("##(?=(vso)?\\[)"; "## ")
+                    | if length > 500 then .[:497] + "..." else . end
+                  ),
+                  (.[20:] | select(length > 0) | "- And \(length) more, in the acceptance-tests artifact.")
+              ' "$WORK/result.json"
+              exit 1
+              ;;
             "") echo "::error::The acceptance tests did not run: the stand-up tool could not be fetched, the app's image did not build, or the app never got ready, in which case the acceptance-tests artifact holds its logs."; exit 1 ;;
             *) echo "::error::The acceptance test run broke (exit code $EXIT_CODE). The acceptance-tests artifact says why."; exit 1 ;;
           esac

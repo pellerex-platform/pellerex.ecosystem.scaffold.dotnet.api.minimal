@@ -140,11 +140,27 @@ steps:
     displayName: "Keep the result file"
     condition: and(succeededOrFailed(), eq(variables['acceptanceTestsResultKept'], 'true'))
 
-  # The build passes only when every test passed: 1 is a failed test, 2 a run that broke.
+  # The build passes only when every test passed: 1 is a failed test, 2 a run that broke. After a
+  # failed test it prints a line for each one that failed, the same lines as pr.yaml, whose comment
+  # says what they hold.
   - script: |
       case "$EXIT_CODE" in
         0) echo "Every acceptance test passed." ;;
-        1) echo "##vso[task.logissue type=error]An acceptance test failed. The acceptance-tests artifact holds each test with its requests and answers."; exit 1 ;;
+        1)
+          echo "##vso[task.logissue type=error]An acceptance test failed. The acceptance-tests artifact holds each test with its requests and answers."
+          jq --raw-output '
+            [.TestResults[] | select(.Outcome == "Failed")]
+            | (
+                .[:20][]
+                | "- \(.Name): \(.FailureReason)"[:5000]
+                | gsub("[\\s\\p{Cc}]+"; " ")
+                | gsub("##(?=(vso)?\\[)"; "## ")
+                | if length > 500 then .[:497] + "..." else . end
+              ),
+              (.[20:] | select(length > 0) | "- And \(length) more, in the acceptance-tests artifact.")
+          ' "$AGENT_TEMPDIRECTORY/acceptance-tests/result.json"
+          exit 1
+          ;;
         "") echo "##vso[task.logissue type=error]The acceptance tests did not run: the app never got ready, and the acceptance-tests artifact holds its logs."; exit 1 ;;
         *) echo "##vso[task.logissue type=error]The acceptance test run broke (exit code $EXIT_CODE). The acceptance-tests artifact says why."; exit 1 ;;
       esac
